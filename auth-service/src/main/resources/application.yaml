@@ -1,6 +1,18 @@
 spring:
   application:
     name: auth-service
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:15432}/auth_db
+    username: auth_user
+    password: ${AUTH_DB_PASSWORD}
+  liquibase:
+    change-log: classpath:/db/changelog/db.changelog-master.yaml
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.default_schema: auth
 
 server:
   address: 127.0.0.1

@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: ${AUTH_TEST_DB_URL:jdbc:h2:mem:auth_db;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE}
+    username: auth_user
+    password: ${AUTH_TEST_DB_PASSWORD:test}

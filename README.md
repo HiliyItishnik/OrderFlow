@@ -19,17 +19,26 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## Auth Service
 
-Для запуска [Auth Service](auth-service/src/main/java/io/orderflow/auth/AuthServiceApplication.java) пока достаточно JDK 21. Подключение к PostgreSQL ещё не настроено. Из корня репозитория соберите приложение вместе с `common-web`:
+Для запуска [Auth Service](auth-service/src/main/java/io/orderflow/auth/AuthServiceApplication.java) нужны JDK 21 и PostgreSQL. Из корня репозитория соберите приложение вместе с `common-web`. Локально тесты запускают миграции на H2 в режиме PostgreSQL без Docker. В GitHub Actions те же тесты используют отдельный PostgreSQL 17.
 
 | Оболочка | Команда сборки |
 | --- | --- |
 | PowerShell | `.\mvnw.cmd -pl auth-service -am clean verify` |
 | Linux, macOS или Git Bash | `./mvnw -pl auth-service -am clean verify` |
 
-Запустите собранный JAR из того же каталога:
+Подготовьте [файл `.env`](#переменные-окружения) и запустите PostgreSQL и приложение из корня проекта. Для этой команды используйте в `.env` простые записи `KEY=value` без кавычек, как в шаблоне. Spring читает файл как Java Properties.
 
 ```sh
-java -jar auth-service/target/auth-service-0.1.0-SNAPSHOT.jar
+docker compose up -d --wait postgres
+java -jar auth-service/target/auth-service-0.1.0-SNAPSHOT.jar "--spring.config.additional-location=file:./.env[.properties]"
+```
+
+Сервис подключается к `auth_db` от имени `auth_user`. Если запускаете приложение из IDE, задайте `AUTH_DB_PASSWORD` из `.env` в окружении процесса. По умолчанию используются `POSTGRES_HOST=127.0.0.1` и `POSTGRES_PORT=15432`.
+
+При старте Liquibase читает [список миграций](auth-service/src/main/resources/db/changelog/db.changelog-master.yaml). Первая миграция создаёт схему `auth`. Hibernate проверяет соответствие таблиц сущностям при запуске. Для изменения схемы добавляйте новые миграции. Проверить историю после запуска можно командой
+
+```sh
+docker compose exec postgres psql -U auth_user -d auth_db -c "SELECT id, author, exectype FROM public.databasechangelog;"
 ```
 
 По умолчанию сервис доступен только на этом компьютере. Откройте [проверку состояния](http://127.0.0.1:8081/actuator/health) и убедитесь, что ответ содержит `{"status":"UP"}`. Доступны [Swagger UI](http://127.0.0.1:8081/swagger-ui.html) и [OpenAPI JSON](http://127.0.0.1:8081/v3/api-docs). Пока нет контроллеров регистрации и входа, список операций пуст.

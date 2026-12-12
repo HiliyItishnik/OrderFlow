@@ -8,13 +8,25 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.RequestEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test")
 class AuthServiceApplicationTest {
     @Autowired
     private TestRestTemplate client;
+
+    @Test
+    void appliesAuthSchemaMigration(@Autowired JdbcTemplate jdbc) {
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = 'auth'", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM databasechangelog WHERE id = '001-create-auth-schema' AND author = 'orderflow'",
+                Integer.class));
+    }
 
     @Test
     void reportsHealthAndPreservesCorrelationId() {
