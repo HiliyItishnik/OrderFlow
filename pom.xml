@@ -15,6 +15,7 @@
     <modules>
         <module>shared/common-web</module>
         <module>shared/common-security</module>
+        <module>shared/common-events</module>
         <module>api-gateway</module>
         <module>auth-service</module>
         <module>product-service</module>
@@ -48,6 +49,11 @@
             <dependency>
                 <groupId>io.orderflow</groupId>
                 <artifactId>common-security</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.orderflow</groupId>
+                <artifactId>common-events</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

@@ -19,6 +19,46 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## Общие библиотеки
 
+### Common Events
+
+[common-events](shared/common-events/pom.xml) содержит общий формат события [EventEnvelope<T>](shared/common-events/src/main/java/io/orderflow/common/events/EventEnvelope.java). Модуль работает без Spring и Kafka. Чтобы подключить его, добавьте в `dependencies` сервиса:
+
+```xml
+<dependency>
+    <groupId>io.orderflow</groupId>
+    <artifactId>common-events</artifactId>
+</dependency>
+```
+
+Для нового события передайте тип, версию схемы, идентификатор агрегата, текущий `correlationId` и данные события. Например, для заказа:
+
+```java
+record OrderCreated(String orderId) {}
+
+var payload = new OrderCreated("order-1001");
+var event = EventEnvelope.create("OrderCreated", 1, payload.orderId(), "request-505", payload);
+```
+
+Пример JSON:
+
+```json
+{
+  "eventId": "cda90608-e865-4b71-9c55-3ffae7e36d25",
+  "eventType": "OrderCreated",
+  "eventVersion": 1,
+  "aggregateId": "order-1001",
+  "correlationId": "request-505",
+  "occurredAt": "2026-12-12T10:00:00Z",
+  "payload": {"orderId": "order-1001"}
+}
+```
+
+- `eventId` — UUID отдельного события. При повторной отправке используйте исходное событие, чтобы сохранить его идентификатор и время `occurredAt`.
+- `eventType` и `eventVersion` определяют схему `payload`. Нумерация версий начинается с 1. Для данных события предпочтительны неизменяемые объекты.
+- `aggregateId` связывает событие с объектом, например заказом. `correlationId` связывает события одного запроса и подчиняется тем же правилам, что и HTTP-заголовок `Correlation-ID`.
+
+Для строкового времени UTC в Jackson 2 зарегистрируйте `JavaTimeModule` и отключите `WRITE_DATES_AS_TIMESTAMPS`. При чтении укажите тип данных через `new TypeReference<EventEnvelope<OrderCreated>>() {}`. Пример проверяется в [EventEnvelopeTest](shared/common-events/src/test/java/io/orderflow/common/events/EventEnvelopeTest.java).
+
 ### Common Security
 
 [common-security](shared/common-security/pom.xml) — JAR-библиотека для общих компонентов безопасности в пакете `io.orderflow.common.security`. Версию `spring-security-core` задаёт Spring Boot BOM. Модуль не зависит от Spring MVC или WebFlux. Проверка JWT и правила доступа пока не реализованы.
