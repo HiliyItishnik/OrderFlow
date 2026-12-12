@@ -15,7 +15,13 @@ OrderFlow — серверная часть интернет-магазина н
 | Windows PowerShell | `.\mvnw.cmd verify` |
 | Linux, macOS или Git Bash | `./mvnw verify` |
 
-Пока команда проверяет только родительский POM. Ниже описана планируемая система.
+Пока команда проверяет только родительский POM.
+
+## Управление зависимостями
+
+В [родительском POM](pom.xml) секция `dependencyManagement` импортирует два Maven BOM. Свойства `spring-boot.version` и `spring-cloud.version` задают их версии. Дочерние модули объявляют нужные библиотеки в `dependencies` и могут опускать `version` для зависимостей из этих BOM.
+
+Открытая поддержка веток [Spring Boot 3.5.16](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/) и [Spring Cloud 2025.0.3](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/) завершилась. Перед промышленным развёртыванием стоит перейти на поддерживаемую пару версий.
 
 ## Как будет проходить заказ
 
