@@ -12,6 +12,18 @@
     <name>OrderFlow Parent</name>
     <description>Parent POM for OrderFlow services and shared modules</description>
 
+    <modules>
+        <module>api-gateway</module>
+        <module>auth-service</module>
+        <module>product-service</module>
+        <module>cart-service</module>
+        <module>order-service</module>
+        <module>inventory-service</module>
+        <module>payment-service</module>
+        <module>delivery-service</module>
+        <module>notification-service</module>
+    </modules>
+
     <properties>
         <java.version>21</java.version>
         <spring-boot.version>3.5.16</spring-boot.version>
