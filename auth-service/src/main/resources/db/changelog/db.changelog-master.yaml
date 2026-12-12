@@ -2,3 +2,12 @@ databaseChangeLog:
   - include:
       file: changes/001-create-auth-schema.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/002-create-users.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/003-create-roles.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/004-create-user-roles.sql
+      relativeToChangelogFile: true
