@@ -1,1 +1,2 @@
 io.orderflow.common.web.CorrelationIdAutoConfiguration
+io.orderflow.common.web.OpenApiAutoConfiguration

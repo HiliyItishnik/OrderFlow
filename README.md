@@ -30,6 +30,31 @@ OrderFlow — серверная часть интернет-магазина н
 
 Для проверки библиотеки из корня проекта выполните `.\mvnw.cmd -pl shared/common-web -am verify` в PowerShell или `./mvnw -pl shared/common-web -am verify` в Bash.
 
+### OpenAPI и Swagger UI
+
+В веб-сервисе со Spring Boot подключите `common-web` и один стартер springdoc. Версию задаёт BOM в корневом POM. Для Spring MVC добавьте в `dependencies`:
+
+```xml
+<dependency>
+    <groupId>org.springdoc</groupId>
+    <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+</dependency>
+```
+
+Для WebFlux используйте `springdoc-openapi-starter-webflux-ui` вместо MVC-стартера. После запуска приложения откройте на его порту `/swagger-ui.html` для интерактивного просмотра или `/v3/api-docs` для JSON-спецификации. Сама библиотека HTTP-сервер не запускает.
+
+[Общая конфигурация](shared/common-web/src/main/java/io/orderflow/common/web/OpenApiAutoConfiguration.java) добавляет заголовок `Correlation-ID` к операциям и их ответам. Заголовок документа по умолчанию состоит из `spring.application.name` и суффикса ` API`. Заменить его можно через `orderflow.openapi.title`, а версию `v1` — через `orderflow.openapi.version`.
+
+Для защищённых операций используйте `@SecurityRequirement(name = "bearerAuth")`. Эта аннотация описывает JWT в Swagger UI. Контроль доступа настраивается отдельно в Spring Security. Чтобы сослаться на общую схему ошибки в документации операции, добавьте соответствующий ответ:
+
+```java
+@ApiResponse(responseCode = "400", description = "Некорректный запрос",
+        content = @Content(mediaType = "application/problem+json",
+                schema = @Schema(ref = "#/components/schemas/ApiProblem")))
+```
+
+Для отключения обеих точек входа задайте `springdoc.api-docs.enabled=false` и `springdoc.swagger-ui.enabled=false`.
+
 ### Сквозной идентификатор HTTP-запроса
 
 При подключении `common-web` Spring Boot автоматически регистрирует фильтр для используемого веб-стека. Клиент может передать один заголовок `Correlation-ID`, например `Correlation-ID: order-42.v1`. Допустимы от 1 до 128 латинских букв, цифр и символов `.`, `_`, `-`. Если заголовок отсутствует, повторяется или не проходит проверку, фильтр создаёт UUID. Итоговый ID возвращается в заголовке ответа.
