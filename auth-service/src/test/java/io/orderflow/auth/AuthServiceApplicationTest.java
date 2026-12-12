@@ -22,7 +22,7 @@ class AuthServiceApplicationTest {
     @Test
     void appliesAuthSchemaMigration(@Autowired JdbcTemplate jdbc) {
         assertEquals(1, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = 'auth'", Integer.class));
+                "SELECT COUNT(*) FROM information_schema.schemata WHERE LOWER(schema_name) = 'auth'", Integer.class));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM databasechangelog WHERE id = '001-create-auth-schema' AND author = 'orderflow'",
                 Integer.class));

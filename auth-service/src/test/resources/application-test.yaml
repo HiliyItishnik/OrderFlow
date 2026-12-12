@@ -1,5 +1,7 @@
 spring:
+  liquibase:
+    test-rollback-on-update: true
   datasource:
-    url: ${AUTH_TEST_DB_URL:jdbc:h2:mem:auth_db;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE}
+    url: ${AUTH_TEST_DB_URL:jdbc:h2:mem:auth_db;MODE=PostgreSQL}
     username: auth_user
     password: ${AUTH_TEST_DB_PASSWORD:test}
