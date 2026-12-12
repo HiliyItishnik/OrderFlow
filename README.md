@@ -19,6 +19,23 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## Общие библиотеки
 
+### Common Security
+
+[common-security](shared/common-security/pom.xml) — JAR-библиотека для общих компонентов безопасности в пакете `io.orderflow.common.security`. Версию `spring-security-core` задаёт Spring Boot BOM. Модуль не зависит от Spring MVC или WebFlux. Проверка JWT и правила доступа пока не реализованы.
+
+Чтобы подключить библиотеку, добавьте в `dependencies` нужного сервиса:
+
+```xml
+<dependency>
+    <groupId>io.orderflow</groupId>
+    <artifactId>common-security</artifactId>
+</dependency>
+```
+
+Для сборки из корня проекта выполните `.\mvnw.cmd -pl shared/common-security -am verify` в PowerShell или `./mvnw -pl shared/common-security -am verify` в Bash.
+
+### Common Web
+
 [common-web](shared/common-web/pom.xml) — JAR-библиотека для общих HTTP-компонентов в пакете `io.orderflow.common.web`. Она зависит от `spring-web`. Сервисы подключают её по необходимости через раздел `dependencies` своего POM. Версию задаёт родительский POM.
 
 ```xml
