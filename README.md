@@ -19,6 +19,24 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## Общие библиотеки
 
+### Проверка общих компонентов
+
+Для запуска тестов всех трёх библиотек выполните из корня проекта в PowerShell:
+
+```powershell
+.\mvnw.cmd -pl "shared/common-web,shared/common-security,shared/common-events" -am test
+```
+
+В Bash замените `.\mvnw.cmd` на `./mvnw`. Docker для этой проверки не нужен. HTTP-тесты запускают временный сервер на свободном порту `127.0.0.1`.
+
+| Модуль | Что проверяют тесты |
+| --- | --- |
+| `common-web` | HTTP-ошибки, валидацию, передачу Correlation-ID при параллельных вызовах, JSON-логи, OpenAPI и Swagger UI |
+| `common-security` | Отсутствие Spring MVC и WebFlux в зависимостях библиотеки |
+| `common-events` | Формат JSON, обязательные поля, сохранение идентификаторов и точности времени события |
+
+Отчёты Maven Surefire находятся в каталоге `target/surefire-reports` каждого модуля.
+
 ### Common Events
 
 [common-events](shared/common-events/pom.xml) содержит общий формат события [EventEnvelope<T>](shared/common-events/src/main/java/io/orderflow/common/events/EventEnvelope.java). Модуль работает без Spring и Kafka. Чтобы подключить его, добавьте в `dependencies` сервиса:
