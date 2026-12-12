@@ -52,6 +52,14 @@ ProblemDetail problem = notFound.create("Заказ не найден.", URI.cre
 
 Для обработки ошибки клиент использует стабильный код `code` в формате `UPPER_SNAKE_CASE`. Из него формируется URI типа ошибки `type`. Поле `instance` содержит путь запроса без параметров и фрагмента. Передавайте в `detail` только текст для клиента. Технические сведения и сообщения внутренних исключений оставляйте в серверных логах.
 
+### Глобальный обработчик исключений
+
+В сервисе на Spring MVC с Jackson подключите `common-web` и добавьте `@Import(GlobalExceptionHandler.class)` к классу приложения, если сканирование компонентов не охватывает пакет `io.orderflow.common.web`. Зависимость `spring-webmvc` опциональна. Для реактивного API Gateway этот обработчик не подключается.
+
+Чтобы вернуть ожидаемую ошибку из примера выше, используйте `throw new ApiException(notFound, "Заказ не найден.");`. Текст второго аргумента виден клиенту.
+
+[GlobalExceptionHandler](shared/common-web/src/main/java/io/orderflow/common/web/GlobalExceptionHandler.java) обрабатывает исключения на уровне Spring MVC. Для стандартных ошибок MVC он сохраняет HTTP-статус и заголовки, включая `Allow` при 405 и `Accept` при 415. Неожиданное исключение записывается в журнал, а клиент получает 500 с кодом `INTERNAL_SERVER_ERROR` без текста исключения и стека вызовов.
+
 ## Локальная инфраструктура
 
 Для запуска пяти сервисов из [compose.yaml](compose.yaml) нужен Docker с Linux-контейнерами и Docker Compose с поддержкой `up --wait`. JDK для этого шага не требуется. Запустите Docker Desktop или Docker Engine и выполните из корня репозитория:
