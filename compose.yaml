@@ -61,6 +61,18 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
 
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_CLUSTERS_0_NAME: orderflow
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8090}:8080"
+    networks:
+      - data
+
 networks:
   app:
     driver: bridge
