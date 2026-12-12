@@ -1,6 +1,16 @@
 name: orderflow
 
-services: {}
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
+    networks:
+      - data
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
 
 networks:
   app:
