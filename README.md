@@ -17,6 +17,17 @@ OrderFlow — серверная часть интернет-магазина н
 
 Команда проверяет родительский POM и собирает все девять модулей. Для сборки отдельного модуля и его зависимостей из репозитория укажите каталог в параметре `-pl` и добавьте `-am`. Например, для Order Service в PowerShell выполните `.\mvnw.cmd -pl order-service -am verify`.
 
+## Стиль кода
+
+Редакторы с поддержкой [EditorConfig](.editorconfig) применяют общие настройки форматирования. Для Java используйте четыре пробела на уровень отступа, ограничивайте строки кода 120 символами, ставьте фигурные скобки в условиях и циклах и указывайте классы в импортах явно.
+
+На фазе Maven `validate` Checkstyle проверяет `src/main/java` и `src/test/java` каждого модуля по [общим правилам](config/checkstyle/checkstyle.xml). При нарушениях сборка останавливается. Исправьте указанные строки в редакторе и повторите проверку.
+
+| Проверка | PowerShell | Linux, macOS или Git Bash |
+| --- | --- | --- |
+| Все модули | `.\mvnw.cmd validate` | `./mvnw validate` |
+| Только Order Service | `.\mvnw.cmd -pl order-service validate` | `./mvnw -pl order-service validate` |
+
 ## Управление зависимостями
 
 В [родительском POM](pom.xml) секция `dependencyManagement` импортирует два Maven BOM. Свойства `spring-boot.version` и `spring-cloud.version` задают их версии. Дочерние модули объявляют нужные библиотеки в `dependencies` и могут опускать `version` для зависимостей из этих BOM.
