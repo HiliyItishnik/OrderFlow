@@ -40,6 +40,26 @@ OrderFlow — серверная часть интернет-магазина н
 
 Этот механизм охватывает HTTP. Передачу контекста в произвольные фоновые потоки и сообщения Kafka нужно настраивать отдельно.
 
+### Структурированные логи
+
+В приложениях Spring Boot с `common-web` и стандартным Logback каждое событие SLF4J выводится в консоль одной строкой JSON в формате Logstash. Задайте `spring.application.name` для каждого сервиса, например `order-service`. Если имя не задано, поле `service` получит значение `orderflow`.
+
+Для полей, по которым нужен поиск, используйте `addKeyValue`:
+
+```java
+log.atInfo().addKeyValue("orderId", 42).log("Заказ создан");
+```
+
+Пример записи внутри HTTP-запроса:
+
+```json
+{"@timestamp":"2026-12-12T19:04:37.718+03:00","@version":"1","message":"Заказ создан","logger_name":"io.orderflow.order.OrderService","thread_name":"http-nio-8084-exec-1","level":"INFO","level_value":20000,"correlationId":"order-42.v1","orderId":42,"service":"order-service"}
+```
+
+В MVC фильтр помещает `correlationId` в MDC. В WebFlux Micrometer переносит его из Reactor Context в MDC при смене потока (`spring.reactor.context-propagation=auto`). Вне контекста запроса поле отсутствует. При передаче исключения в логгер стек вызовов записывается в `stack_trace`.
+
+Настройки приложения имеют приоритет над значениями библиотеки. Например, `logging.structured.format.console=ecs` переключает формат на ECS. Не помещайте пароли, токены и полные тела запросов в сообщения, MDC и дополнительные поля.
+
 ### Формат ошибок HTTP
 
 В [ApiProblemType](shared/common-web/src/main/java/io/orderflow/common/web/ApiProblemType.java) сервис задаёт постоянный код, HTTP-статус и заголовок ошибки. Метод `create` возвращает новый Spring `ProblemDetail` для каждого запроса. Для ответа используйте статус из `ProblemDetail` и тип содержимого `application/problem+json` по [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html).
