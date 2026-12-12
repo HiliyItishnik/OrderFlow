@@ -73,6 +73,14 @@ services:
     networks:
       - data
 
+  mailpit:
+    image: axllent/mailpit:v1.35.0
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    networks:
+      - app
+
 networks:
   app:
     driver: bridge
