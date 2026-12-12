@@ -1,3 +1,14 @@
 name: orderflow
 
 services: {}
+
+networks:
+  app:
+    driver: bridge
+  data:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  kafka-data:
