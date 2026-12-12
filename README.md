@@ -31,7 +31,19 @@ OrderFlow — серверная часть интернет-магазина н
 
 ### PostgreSQL 17
 
-Перед первым запуском создайте в корне проекта файл `.env` и добавьте строку `POSTGRES_PASSWORD=<пароль>`. Замените `<пароль>` уникальным случайным паролем локального администратора. Git игнорирует этот файл. Если порт 15432 занят, задайте другой порт в переменной `POSTGRES_PORT`.
+В корневом файле `.env` задайте пароль администратора `POSTGRES_PASSWORD` и все семь переменных из таблицы. Для каждой используйте отдельный случайный пароль в формате `ИМЯ_ПЕРЕМЕННОЙ=значение`, по одной строке на переменную. Git игнорирует этот файл. Если порт 15432 занят, задайте другой порт в переменной `POSTGRES_PORT`.
+
+| Сервис | База данных | Владелец | Переменная пароля |
+| --- | --- | --- | --- |
+| Auth Service | `auth_db` | `auth_user` | `AUTH_DB_PASSWORD` |
+| Product Service | `product_db` | `product_user` | `PRODUCT_DB_PASSWORD` |
+| Order Service | `order_db` | `order_user` | `ORDER_DB_PASSWORD` |
+| Inventory Service | `inventory_db` | `inventory_user` | `INVENTORY_DB_PASSWORD` |
+| Payment Service | `payment_db` | `payment_user` | `PAYMENT_DB_PASSWORD` |
+| Delivery Service | `delivery_db` | `delivery_user` | `DELIVERY_DB_PASSWORD` |
+| Notification Service | `notification_db` | `notification_user` | `NOTIFICATION_DB_PASSWORD` |
+
+Каждому сервису назначена собственная роль с правами на миграции в своей базе. Подключение к базам других сервисов закрыто. Cart Service использует Redis, а API Gateway отдельная база не требуется.
 
 Из корня проекта проверьте конфигурацию, запустите PostgreSQL и проверьте готовность сервера:
 
@@ -43,7 +55,13 @@ docker compose exec postgres pg_isready -h postgres -U postgres
 
 Для подключения с компьютера используйте `127.0.0.1:15432` по умолчанию, а из контейнеров в сети `data` — `postgres:5432`. Начальная база и пользователь — `postgres`. Для интерактивного подключения выполните `docker compose exec postgres psql -h postgres -U postgres -d postgres` и введите пароль из `.env`.
 
-PostgreSQL устанавливает начальный пароль при первом запуске с пустым томом. Изменение `.env` само по себе не меняет пароль в существующей базе.
+На пустом томе PostgreSQL автоматически выполняет [скрипт создания баз и ролей](infrastructure/postgres/01-services.sh). Если том уже существовал, после обновления `.env` и запуска контейнера выполните:
+
+```sh
+docker compose exec postgres sh /docker-entrypoint-initdb.d/01-services.sh
+```
+
+Скрипт создаёт недостающие роли и базы и отзывает общие права `PUBLIC` на базы сервисов. Повторный запуск сохраняет данные и пароли существующих ролей. Изменение `.env` само по себе не меняет пароли в PostgreSQL.
 
 Команда `docker compose down` сохраняет именованные тома. Флаг `--volumes` удаляет их вместе с данными.
 
