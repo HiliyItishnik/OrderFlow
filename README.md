@@ -15,7 +15,20 @@ OrderFlow — серверная часть интернет-магазина н
 | Windows PowerShell | `.\mvnw.cmd verify` |
 | Linux, macOS или Git Bash | `./mvnw verify` |
 
-Команда проверяет родительский POM и собирает все девять модулей. Для сборки отдельного модуля и его зависимостей из репозитория укажите каталог в параметре `-pl` и добавьте `-am`. Например, для Order Service в PowerShell выполните `.\mvnw.cmd -pl order-service -am verify`.
+Команда проверяет родительский POM и собирает все модули. Для сборки отдельного модуля и его зависимостей из репозитория укажите каталог в параметре `-pl` и добавьте `-am`. Например, для Order Service в PowerShell выполните `.\mvnw.cmd -pl order-service -am verify`.
+
+## Общие библиотеки
+
+[common-web](shared/common-web/pom.xml) — JAR-библиотека для общих HTTP-компонентов в пакете `io.orderflow.common.web`. Она зависит от `spring-web`. Сервисы подключают её по необходимости через раздел `dependencies` своего POM. Версию задаёт родительский POM.
+
+```xml
+<dependency>
+    <groupId>io.orderflow</groupId>
+    <artifactId>common-web</artifactId>
+</dependency>
+```
+
+Для проверки библиотеки из корня проекта выполните `.\mvnw.cmd -pl shared/common-web -am verify` в PowerShell или `./mvnw -pl shared/common-web -am verify` в Bash.
 
 ## Локальная инфраструктура
 
