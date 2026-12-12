@@ -30,6 +30,28 @@ OrderFlow — серверная часть интернет-магазина н
 
 Для проверки библиотеки из корня проекта выполните `.\mvnw.cmd -pl shared/common-web -am verify` в PowerShell или `./mvnw -pl shared/common-web -am verify` в Bash.
 
+### Формат ошибок HTTP
+
+В [ApiProblemType](shared/common-web/src/main/java/io/orderflow/common/web/ApiProblemType.java) сервис задаёт постоянный код, HTTP-статус и заголовок ошибки. Метод `create` возвращает новый Spring `ProblemDetail` для каждого запроса. Для ответа используйте статус из `ProblemDetail` и тип содержимого `application/problem+json` по [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html).
+
+```java
+var notFound = new ApiProblemType("ORDER_NOT_FOUND", HttpStatus.NOT_FOUND, "Order not found");
+ProblemDetail problem = notFound.create("Заказ не найден.", URI.create("/api/v1/orders/42"));
+```
+
+```json
+{
+  "type": "/problems/order-not-found",
+  "title": "Order not found",
+  "status": 404,
+  "detail": "Заказ не найден.",
+  "instance": "/api/v1/orders/42",
+  "code": "ORDER_NOT_FOUND"
+}
+```
+
+Для обработки ошибки клиент использует стабильный код `code` в формате `UPPER_SNAKE_CASE`. Из него формируется URI типа ошибки `type`. Поле `instance` содержит путь запроса без параметров и фрагмента. Передавайте в `detail` только текст для клиента. Технические сведения и сообщения внутренних исключений оставляйте в серверных логах.
+
 ## Локальная инфраструктура
 
 Для запуска пяти сервисов из [compose.yaml](compose.yaml) нужен Docker с Linux-контейнерами и Docker Compose с поддержкой `up --wait`. JDK для этого шага не требуется. Запустите Docker Desktop или Docker Engine и выполните из корня репозитория:
