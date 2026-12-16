@@ -55,8 +55,12 @@ public class User {
     }
 
     public User(String email, String passwordHash) {
-        this.email = email.strip().toLowerCase(Locale.ROOT);
+        this.email = normalizeEmail(email);
         this.passwordHash = Objects.requireNonNull(passwordHash);
+    }
+
+    public static String normalizeEmail(String email) {
+        return email.strip().toLowerCase(Locale.ROOT);
     }
 
     @PrePersist

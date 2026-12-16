@@ -5,6 +5,9 @@ spring:
     url: jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:15432}/auth_db
     username: auth_user
     password: ${AUTH_DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        logServerErrorDetail: false
   liquibase:
     change-log: classpath:/db/changelog/db.changelog-master.yaml
   jpa:

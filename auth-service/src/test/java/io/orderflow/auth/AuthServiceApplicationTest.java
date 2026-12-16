@@ -42,6 +42,8 @@ class AuthServiceApplicationTest {
         var response = client.getForEntity("/v3/api-docs", JsonNode.class);
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("auth-service API", response.getBody().at("/info/title").asText());
+        var registration = response.getBody().at("/paths/~1api~1v1~1auth~1register/post/responses");
+        assertEquals("Пользователь создан", registration.path("201").path("description").asText());
     }
 
     @Test
