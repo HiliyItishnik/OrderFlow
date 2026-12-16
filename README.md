@@ -63,6 +63,14 @@ docker compose exec postgres psql -U auth_user -d auth_db -c "SELECT id, author,
 
 Если порт занят, добавьте к команде запуска `--server.port=18081` и используйте этот порт в адресах. Для остановки нажмите Ctrl+C в терминале приложения.
 
+### Защита Auth Service
+
+[SecurityConfig](auth-service/src/main/java/io/orderflow/auth/config/SecurityConfig.java) разрешает анонимные GET-запросы к `/actuator/health`, Swagger UI и OpenAPI. Остальные маршруты требуют аутентификации. Spring Security не создаёт стандартного пользователя и не сохраняет аутентификацию в HTTP-сессии. Вход пока не реализован.
+
+Для закрытого GET-запроса без аутентификации сервис возвращает HTTP 401. Защита CSRF включена, поэтому POST без CSRF-токена получает HTTP 403. Оба ответа используют формат `application/problem+json`.
+
+Для работы с паролями внедряйте `PasswordEncoder`. Сервис использует `BCryptPasswordEncoder` с параметром сложности 12. Перед созданием `User` передайте пароль в `encode` и сохраните только полученный хеш. Для проверки используйте `matches(rawPassword, storedHash)`. При каждом вызове `encode` BCrypt генерирует новую соль.
+
 ## Общие библиотеки
 
 ### Проверка общих компонентов

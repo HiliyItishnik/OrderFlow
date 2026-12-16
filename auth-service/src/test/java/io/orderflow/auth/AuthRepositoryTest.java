@@ -12,11 +12,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -31,6 +35,23 @@ class AuthRepositoryTest {
 
     @Autowired
     private EntityManager em;
+
+    @Test
+    void verifiesSaltedBcryptHashAfterReload(@Autowired PasswordEncoder encoder) {
+        assertInstanceOf(BCryptPasswordEncoder.class, encoder);
+        String password = "test-password";
+        String hash = encoder.encode(password);
+        assertNotEquals(password, hash);
+        assertNotEquals(hash, encoder.encode(password));
+
+        User user = users.saveAndFlush(new User("buyer@example.org", hash));
+        em.clear();
+
+        String stored = users.findById(user.getId()).orElseThrow().getPasswordHash();
+        assertEquals(hash, stored);
+        assertTrue(encoder.matches(password, stored));
+        assertFalse(encoder.matches("wrong-password", stored));
+    }
 
     @Test
     void findsUserByStoredEmailWithoutLoadingRoles() {

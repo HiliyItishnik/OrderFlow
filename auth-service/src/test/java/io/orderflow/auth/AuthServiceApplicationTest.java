@@ -45,8 +45,32 @@ class AuthServiceApplicationTest {
     }
 
     @Test
-    void usesSharedProblemFormatForUnknownRoutes() {
-        var response = client.getForEntity("/missing", JsonNode.class);
+    void servesSwaggerUiWithoutAuthentication() {
+        var response = client.getForEntity("/swagger-ui/index.html", String.class);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+    }
+
+    @Test
+    void requiresAuthenticationOutsidePublicRoutes() {
+        var request = RequestEntity.get("/api/private?example=value").header("Correlation-ID", "auth-37").build();
+        var response = client.exchange(request, JsonNode.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertEquals(MediaType.APPLICATION_PROBLEM_JSON, response.getHeaders().getContentType());
+        assertEquals("UNAUTHORIZED", response.getBody().path("code").asText());
+        assertEquals("/api/private", response.getBody().path("instance").asText());
+        assertEquals("auth-37", response.getHeaders().getFirst("Correlation-ID"));
+    }
+
+    @Test
+    void rejectsPostWithoutCsrfToken() {
+        var response = client.postForEntity("/api/private", null, JsonNode.class);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals("FORBIDDEN", response.getBody().path("code").asText());
+    }
+
+    @Test
+    void usesSharedProblemFormatForMissingPublicResources() {
+        var response = client.getForEntity("/swagger-ui/missing.js", JsonNode.class);
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
         assertEquals(MediaType.APPLICATION_PROBLEM_JSON, response.getHeaders().getContentType());
         assertEquals("NOT_FOUND", response.getBody().path("code").asText());
