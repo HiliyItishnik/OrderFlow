@@ -45,6 +45,10 @@ java -jar auth-service/target/auth-service-0.1.0-SNAPSHOT.jar "--spring.config.a
 
 Связью Many-to-Many управляет [User](auth-service/src/main/java/io/orderflow/auth/entity/User.java). Передавайте в `assignRole` и `revokeRole` уже сохранённые [Role](auth-service/src/main/java/io/orderflow/auth/entity/Role.java). Роли загружаются лениво, поэтому читайте и изменяйте их внутри транзакции. Повторное назначение той же роли возвращает `false`.
 
+[UserRepository](auth-service/src/main/java/io/orderflow/auth/repository/UserRepository.java) ищет пользователя по email через `findByEmail` и проверяет наличие записи через `existsByEmail`. Для чтения ролей за пределами транзакции используйте `findWithRolesByEmail`. Этот метод загружает роли сразу и возвращает пользователя даже при пустом наборе ролей.
+
+[RoleRepository](auth-service/src/main/java/io/orderflow/auth/repository/RoleRepository.java) предоставляет методы `findByName` и `existsByName`. Оба репозитория используют точное совпадение. Перед поиском уберите пробелы по краям, приведите email к нижнему регистру, а имя роли к верхнему.
+
 Миграции создают пустые таблицы. Для изменения схемы добавляйте новые миграции. В тестовом профиле Liquibase применяет изменения, откатывает их и применяет снова. Для `AUTH_TEST_DB_URL` используйте только отдельную тестовую базу.
 
 Проверить историю после запуска можно командой
