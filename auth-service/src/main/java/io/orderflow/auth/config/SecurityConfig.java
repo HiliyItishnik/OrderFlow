@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URI;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.orderflow.auth.login.LoginController;
 import io.orderflow.auth.registration.RegistrationController;
 import io.orderflow.common.web.ApiProblemType;
 import jakarta.servlet.DispatcherType;
@@ -30,14 +31,16 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper mapper) throws Exception {
-        var register = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, RegistrationController.PATH);
+        var paths = PathPatternRequestMatcher.withDefaults();
+        var register = paths.matcher(HttpMethod.POST, RegistrationController.PATH);
+        var login = paths.matcher(HttpMethod.POST, LoginController.PATH);
         return http
-                .csrf(csrf -> csrf.ignoringRequestMatchers(register))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(register, login))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .logout(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(register).permitAll()
+                        .requestMatchers(register, login).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/swagger-ui.html", "/swagger-ui/**",
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
                         .anyRequest().authenticated())

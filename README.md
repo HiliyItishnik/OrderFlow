@@ -2,7 +2,7 @@
 
 OrderFlow — серверная часть интернет-магазина на Java. Проект охватывает весь путь заказа от корзины до доставки. Главная задача — согласовать работу склада и платёжного сервиса, когда покупатели одновременно оформляют заказы или связь с провайдером оплаты прерывается.
 
-**Статус проекта** — готовы [локальная инфраструктура](#локальная-инфраструктура), общие библиотеки и [регистрация пользователей](#регистрация-пользователей) в Auth Service. Вход пока в разработке.
+**Статус проекта** — готовы [локальная инфраструктура](#локальная-инфраструктура), общие библиотеки, [регистрация пользователей](#регистрация-пользователей) и [вход с выдачей JWT](#вход-и-выдача-jwt) в Auth Service.
 
 ## Проверка сборки
 
@@ -33,7 +33,7 @@ docker compose up -d --wait postgres
 java -jar auth-service/target/auth-service-0.1.0-SNAPSHOT.jar "--spring.config.additional-location=file:./.env[.properties]"
 ```
 
-Сервис подключается к `auth_db` от имени `auth_user`. Если запускаете приложение из IDE, задайте `AUTH_DB_PASSWORD` из `.env` в окружении процесса. По умолчанию используются `POSTGRES_HOST=127.0.0.1` и `POSTGRES_PORT=15432`.
+Сервис подключается к `auth_db` от имени `auth_user`. Если запускаете приложение из IDE, задайте `AUTH_DB_PASSWORD`, `AUTH_JWT_ACCESS_SECRET` и `AUTH_JWT_REFRESH_SECRET` из `.env` в окружении процесса. По умолчанию используются `POSTGRES_HOST=127.0.0.1` и `POSTGRES_PORT=15432`.
 
 При старте Liquibase читает [список миграций](auth-service/src/main/resources/db/changelog/db.changelog-master.yaml) и создаёт схему `auth` с тремя таблицами. Hibernate проверяет соответствие таблиц сущностям при запуске.
 
@@ -80,11 +80,32 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8081/api/v1/auth/register `
 | `400 Bad Request` | При нарушении правил валидации ответ содержит код `VALIDATION_FAILED` и массив `errors` с полями и причинами. |
 | `409 Conflict` | Код `EMAIL_ALREADY_EXISTS` означает, что адрес уже занят. При одновременных запросах с одним адресом уникальность гарантирует ограничение `uq_users_email`. |
 
+### Вход и выдача JWT
+
+После регистрации отправьте `POST /api/v1/auth/login` с email и паролем. Пример PowerShell использует тестовую учётную запись из предыдущего раздела и выводит только тип и сроки действия токенов.
+
+```powershell
+$tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8081/api/v1/auth/login `
+    -ContentType 'application/json' -Body '{"email":"buyer@example.org","password":"example-only-038"}'
+$tokens | Select-Object tokenType, expiresIn, refreshExpiresIn
+```
+
+При успешном входе сервис возвращает HTTP 200 и JSON с `tokenType=Bearer`, двумя JWT и сроками действия в секундах. Заголовок `Cache-Control: no-store` запрещает кеширование ответа.
+
+| Поле JWT в ответе | Срок по умолчанию | Переменная | `token_use` | `aud` |
+| --- | --- | --- | --- | --- |
+| `accessToken` | `expiresIn` = 900 (15 минут) | `AUTH_JWT_ACCESS_TTL` | `access` | `orderflow-api` |
+| `refreshToken` | `refreshExpiresIn` = 604800 (7 дней) | `AUTH_JWT_REFRESH_TTL` | `refresh` | `auth-service` |
+
+Для сроков указывайте единицы времени, например `15m` и `7d`. Access Token должен действовать хотя бы секунду и меньше, чем Refresh Token. Издатель `AUTH_JWT_ISSUER` по умолчанию равен `http://127.0.0.1:8081`. Каждый токен содержит UUID пользователя в `sub`, уникальный `jti`, время выдачи `iat` и истечения `exp`. Только Access Token содержит список `roles` на момент входа.
+
+Неверный формат email или пустой пароль приводит к HTTP 400. Неизвестный адрес, неверный пароль и отключённая учётная запись дают одинаковый HTTP 401 с кодом `INVALID_CREDENTIALS`. Обмен Refresh Token, отзыв токенов и проверка Bearer-токенов на закрытых маршрутах пока не реализованы.
+
 ### Защита Auth Service
 
-[SecurityConfig](auth-service/src/main/java/io/orderflow/auth/config/SecurityConfig.java) разрешает анонимную регистрацию и GET-запросы к `/actuator/health`, Swagger UI и OpenAPI. Остальные маршруты требуют аутентификации. Spring Security не создаёт стандартного пользователя и не сохраняет аутентификацию в HTTP-сессии. Вход пока не реализован.
+[SecurityConfig](auth-service/src/main/java/io/orderflow/auth/config/SecurityConfig.java) разрешает анонимную регистрацию, вход и GET-запросы к `/actuator/health`, Swagger UI и OpenAPI. Остальные маршруты требуют аутентификации. Spring Security не создаёт стандартного пользователя и не сохраняет аутентификацию в HTTP-сессии.
 
-Для закрытого GET-запроса без аутентификации сервис возвращает HTTP 401. Только `POST /api/v1/auth/register` исключён из проверки CSRF. Остальные POST-запросы без CSRF-токена получают HTTP 403. Оба ответа используют формат `application/problem+json`.
+Для закрытого GET-запроса без аутентификации сервис возвращает HTTP 401. Из проверки CSRF исключены только `POST /api/v1/auth/register` и `POST /api/v1/auth/login`. Остальные POST-запросы без CSRF-токена получают HTTP 403. Оба ответа используют формат `application/problem+json`.
 
 Для работы с паролями внедряйте `PasswordEncoder`. Сервис использует `BCryptPasswordEncoder` с параметром сложности 12. Перед созданием `User` передайте пароль в `encode` и сохраните только полученный хеш. Для проверки используйте `matches(rawPassword, storedHash)`. При каждом вызове `encode` BCrypt генерирует новую соль.
 
@@ -299,11 +320,13 @@ docker compose version
 
 Если `.env` уже существует, сохраните текущие пароли и добавьте только недостающие переменные из [`.env.example`](.env.example). Для первого запуска выберите один из двух способов.
 
-**Автоматически в PowerShell 7.2 и новее.** Блок создаёт `.env` с девятью случайными паролями и сохраняет порты из шаблона. Команда `New-Item` без `-Force` не перезаписывает существующий файл.
+Для подписи JWT алгоритмом HS256 нужны два разных случайных ключа по 32 байта в шестнадцатеричном формате (64 символа). Заполните `AUTH_JWT_ACCESS_SECRET` и `AUTH_JWT_REFRESH_SECRET` независимо друг от друга. Чтобы получить один ключ, выполните `openssl rand -hex 32`. Храните ключи вне Git. При замене ключа старые подписи не пройдут проверку с новым ключом.
+
+**Автоматически в PowerShell 7.2 и новее.** Блок создаёт `.env` с девятью случайными паролями и двумя ключами JWT и сохраняет порты из шаблона. Команда `New-Item` без `-Force` не перезаписывает существующий файл.
 
 ```powershell
 $lines = Get-Content .env.example | ForEach-Object {
-    if ($_ -match '_PASSWORD=$') {
+    if ($_ -match '_(PASSWORD|SECRET)=$') {
         $_ + [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     } else {
         $_

@@ -44,6 +44,8 @@ class AuthServiceApplicationTest {
         assertEquals("auth-service API", response.getBody().at("/info/title").asText());
         var registration = response.getBody().at("/paths/~1api~1v1~1auth~1register/post/responses");
         assertEquals("Пользователь создан", registration.path("201").path("description").asText());
+        var login = response.getBody().at("/paths/~1api~1v1~1auth~1login/post/responses");
+        assertEquals("Токены выданы", login.path("200").path("description").asText());
     }
 
     @Test
