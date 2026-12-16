@@ -8,6 +8,8 @@ import io.orderflow.auth.repository.RoleRepository;
 import io.orderflow.auth.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -48,6 +50,19 @@ class AuthRepositoryTest {
 
         assertTrue(roles.existsByName("READER"));
         assertEquals(role.getId(), roles.findByName("READER").orElseThrow().getId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ROLE_USER", "ROLE_ADMIN"})
+    void assignsSeededRoleWithoutCreatingOtherAssignments(String name) {
+        Role role = roles.findByName(name).orElseThrow();
+        User user = new User("buyer@example.org", "test-hash");
+        user.assignRole(role);
+        users.saveAndFlush(user);
+        em.clear();
+
+        User saved = users.findWithRolesByEmail(user.getEmail()).orElseThrow();
+        assertEquals(Set.of(new Role(name)), saved.getRoles());
     }
 
     @Test

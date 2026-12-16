@@ -11,3 +11,6 @@ databaseChangeLog:
   - include:
       file: changes/004-create-user-roles.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/005-seed-base-roles.sql
+      relativeToChangelogFile: true
