@@ -14,3 +14,6 @@ databaseChangeLog:
   - include:
       file: changes/005-seed-base-roles.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/006-create-refresh-sessions.sql
+      relativeToChangelogFile: true

@@ -5,17 +5,24 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import javax.crypto.spec.SecretKeySpec;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import io.orderflow.auth.entity.RefreshSession;
 import io.orderflow.auth.entity.Role;
 import io.orderflow.auth.entity.User;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
@@ -26,6 +33,7 @@ class JwtTokenService {
     private final String issuer;
     private final JwtEncoder accessEncoder;
     private final JwtEncoder refreshEncoder;
+    private final JwtDecoder refreshDecoder;
     private final Duration accessTtl;
     private final Duration refreshTtl;
 
@@ -41,29 +49,63 @@ class JwtTokenService {
         this.issuer = issuer;
         this.accessEncoder = encoder(accessSecret);
         this.refreshEncoder = encoder(refreshSecret);
+        var key = new SecretKeySpec(HexFormat.of().parseHex(refreshSecret), "HmacSHA256");
+        var decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        decoder.setJwtValidator(new JwtTimestampValidator(Duration.ZERO));
+        this.refreshDecoder = decoder;
         this.accessTtl = accessTtl;
         this.refreshTtl = refreshTtl;
     }
 
-    TokenResponse issue(User user) {
-        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    record RefreshClaims(UUID userId, UUID sessionId, UUID tokenId) {
+    }
+
+    Optional<RefreshClaims> verifyRefresh(String raw) {
+        try {
+            var jwt = refreshDecoder.decode(raw);
+            Instant now = Instant.now();
+            if (!issuer.equals(jwt.getClaimAsString("iss")) || !"refresh".equals(jwt.getClaimAsString("token_use"))
+                    || !List.of("auth-service").equals(jwt.getAudience())
+                    || jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(now)
+                    || jwt.getIssuedAt() == null || jwt.getIssuedAt().isAfter(now)) {
+                return Optional.empty();
+            }
+            return Optional.of(new RefreshClaims(uuid(jwt.getSubject()), uuid(jwt.getClaimAsString("sid")),
+                    uuid(jwt.getId())));
+        } catch (JwtException | IllegalArgumentException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private static UUID uuid(String value) {
+        Assert.hasText(value, "Missing token identifier");
+        return UUID.fromString(value);
+    }
+
+    Instant refreshExpiry(Instant now) {
+        return now.truncatedTo(ChronoUnit.SECONDS).plusSeconds(refreshTtl.toSeconds());
+    }
+
+    TokenResponse issue(User user, RefreshSession session, Instant now) {
+        Instant issuedAt = now.truncatedTo(ChronoUnit.SECONDS);
         String subject = user.getId().toString();
         var roles = user.getRoles().stream().map(Role::getName).sorted().toList();
-        var access = claims(subject, now, accessTtl, "access", "orderflow-api")
+        var access = claims(subject, issuedAt, "access", "orderflow-api")
+                .id(UUID.randomUUID().toString()).expiresAt(issuedAt.plusSeconds(accessTtl.toSeconds()))
                 .claim("roles", roles).build();
-        var refresh = claims(subject, now, refreshTtl, "refresh", "auth-service").build();
+        var refresh = claims(subject, issuedAt, "refresh", "auth-service")
+                .id(session.getTokenId().toString()).expiresAt(session.getExpiresAt())
+                .claim("sid", session.getId().toString()).build();
         return new TokenResponse(sign(accessEncoder, access), sign(refreshEncoder, refresh),
                 "Bearer", accessTtl.toSeconds(), refreshTtl.toSeconds());
     }
 
-    private JwtClaimsSet.Builder claims(String subject, Instant now, Duration ttl, String use, String audience) {
+    private JwtClaimsSet.Builder claims(String subject, Instant now, String use, String audience) {
         return JwtClaimsSet.builder()
                 .issuer(issuer)
                 .subject(subject)
                 .audience(List.of(audience))
-                .id(UUID.randomUUID().toString())
                 .issuedAt(now)
-                .expiresAt(now.plus(ttl))
                 .claim("token_use", use);
     }
 

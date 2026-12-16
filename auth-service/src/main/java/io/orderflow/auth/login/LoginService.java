@@ -18,13 +18,13 @@ public class LoginService {
 
     private final UserRepository users;
     private final PasswordEncoder encoder;
-    private final JwtTokenService tokens;
+    private final RefreshSessionService sessions;
     private final String dummyHash;
 
-    public LoginService(UserRepository users, PasswordEncoder encoder, JwtTokenService tokens) {
+    public LoginService(UserRepository users, PasswordEncoder encoder, RefreshSessionService sessions) {
         this.users = users;
         this.encoder = encoder;
-        this.tokens = tokens;
+        this.sessions = sessions;
         this.dummyHash = encoder.encode(UUID.randomUUID().toString());
     }
 
@@ -40,7 +40,7 @@ public class LoginService {
         if (!encoder.matches(password, hash)) {
             throw invalidCredentials();
         }
-        return tokens.issue(user.filter(User::isEnabled).orElseThrow(LoginService::invalidCredentials));
+        return sessions.open(user.filter(User::isEnabled).orElseThrow(LoginService::invalidCredentials));
     }
 
     private static ApiException invalidCredentials() {
