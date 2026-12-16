@@ -17,6 +17,11 @@ server:
   address: 127.0.0.1
   port: 8080
 
+auth:
+  jwt:
+    issuer: ${AUTH_JWT_ISSUER:http://127.0.0.1:8081}
+    access-secret: ${AUTH_JWT_ACCESS_SECRET}
+
 management:
   endpoints:
     web:

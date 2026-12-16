@@ -2,7 +2,7 @@
 
 OrderFlow — серверная часть интернет-магазина на Java. Проект охватывает весь путь заказа от корзины до доставки. Главная задача — согласовать работу склада и платёжного сервиса, когда покупатели одновременно оформляют заказы или связь с провайдером оплаты прерывается.
 
-**Этап 5.** Через [API Gateway](#api-gateway) доступны [регистрация пользователей](#регистрация-пользователей), [вход с выдачей JWT](#вход-и-выдача-jwt) и [обновление токенов](#обновление-токенов) в Auth Service.
+**Этап 5.** [API Gateway](#api-gateway) проверяет [JWT Access Token](#проверка-access-token) и направляет запросы [регистрации](#регистрация-пользователей), [входа](#вход-и-выдача-jwt) и [обновления токенов](#обновление-токенов) в Auth Service.
 
 ## Проверка сборки
 
@@ -19,9 +19,19 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## API Gateway
 
-[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска самого шлюза достаточно JDK 21. Для обработки запросов пользователей запустите также [Auth Service](#auth-service) в отдельном терминале.
+[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска нужны JDK 21 и ключ `AUTH_JWT_ACCESS_SECRET` из [локального файла `.env`](#переменные-окружения). Для регистрации, входа и обновления токенов запустите также [Auth Service](#auth-service) в отдельном терминале.
 
-Соберите шлюз из корня проекта в PowerShell командой `.\mvnw.cmd -pl api-gateway -am clean verify`. В Linux, macOS или Git Bash используйте `./mvnw -pl api-gateway -am clean verify`. Запустите JAR из того же каталога.
+Соберите шлюз из корня проекта в PowerShell командой `.\mvnw.cmd -pl api-gateway -am clean verify`. В Linux, macOS или Git Bash используйте `./mvnw -pl api-gateway -am clean verify`. Тесты генерируют временный ключ. Для запуска JAR передайте шлюзу только ключ Access Token и при необходимости адрес издателя. Пример PowerShell для `.env` в формате `KEY=value` без кавычек:
+
+```powershell
+Get-Content .env | ForEach-Object {
+    if ($_ -match '^(AUTH_JWT_ACCESS_SECRET|AUTH_JWT_ISSUER)=(.+)$') {
+        Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+    }
+}
+```
+
+Запустите JAR в том же терминале из корня проекта.
 
 ```sh
 java -jar api-gateway/target/api-gateway-0.1.0-SNAPSHOT.jar
@@ -45,9 +55,25 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 | `POST http://127.0.0.1:8080/api/v1/auth/login` | Вход |
 | `POST http://127.0.0.1:8080/api/v1/auth/refresh` | Обновление токенов |
 
-Если Auth Service слушает другой порт, перед запуском шлюза задайте переменную окружения процесса, например `$env:AUTH_SERVICE_URL = 'http://127.0.0.1:18081'` в PowerShell. Укажите адрес без пути. Шлюзу не нужны пароли базы данных и ключи JWT.
+Если Auth Service слушает другой порт, перед запуском шлюза задайте переменную окружения процесса, например `$env:AUTH_SERVICE_URL = 'http://127.0.0.1:18081'` в PowerShell. Укажите адрес без пути. Адрес маршрута можно менять независимо от значения `AUTH_JWT_ISSUER`.
 
 Проверка `/actuator/health` на порту 8080 показывает состояние самого шлюза. Для проверки Auth Service используйте его порт. [Интеграционные тесты](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java) проверяют рабочий маршрут с временным HTTP-сервисом.
+
+### Проверка Access Token
+
+Без Access Token доступны только `GET /actuator/health` и три POST-маршрута из таблицы. На этих маршрутах шлюз игнорирует Bearer-токен, поэтому истёкший Access Token не мешает обновлению. На остальных маршрутах передавайте заголовок `Authorization: Bearer <accessToken>`.
+
+[Spring Security](api-gateway/src/main/java/io/orderflow/gateway/security/GatewaySecurityConfig.java) проверяет подпись HS256 локально. Шлюз и Auth Service должны использовать одинаковые `AUTH_JWT_ACCESS_SECRET` и `AUTH_JWT_ISSUER`. Ключ Refresh Token и пароли базы данных шлюзу не нужны.
+
+[Валидатор](api-gateway/src/main/java/io/orderflow/gateway/security/AccessTokenValidator.java) проверяет издателя, аудиторию `orderflow-api`, назначение `access`, время выдачи, срок действия, UUID пользователя и токена, а также формат ролей. Роли из `roles` становятся полномочиями Spring Security без дополнительного префикса. Шлюз не запрашивает актуальные роли и статус пользователя в базе при каждом обращении.
+
+Для проверки после [входа](#вход-и-выдача-jwt) выполните в PowerShell запрос с полученным Access Token.
+
+```powershell
+Invoke-RestMethod -Uri http://127.0.0.1:8080/actuator -Headers @{Authorization = "Bearer $($tokens.accessToken)"}
+```
+
+С действительным токеном шлюз вернёт HTTP 200 и ссылки Actuator. При отсутствии токена, ошибке проверки или передаче Refresh Token шлюз вернёт HTTP 401 с заголовком `WWW-Authenticate: Bearer`, `Correlation-ID` и телом `application/problem+json`. Для неизвестного пути после успешной проверки токена ответ будет HTTP 404.
 
 ## Auth Service
 
@@ -152,7 +178,7 @@ $tokens | Select-Object tokenType, expiresIn, refreshExpiresIn
 
 **Отправляйте один запрос обновления на сессию за раз.** После проверки подписи, назначения и срока действия JWT сервис блокирует строку сессии до конца транзакции. При двух одновременных запросах с одним токеном только первый получит новую пару. Второй запрос с использованным токеном закроет эту сессию, и обновить даже новую пару будет нельзя. Другие входы останутся активными. Если ответ потерян, войдите снова.
 
-При попытке обновления от отключённого пользователя сервис закрывает сессию. При следующем входе сервис удаляет истёкшие сессии этого пользователя. Закрытие сессии останавливает дальнейший обмен и не отзывает уже выданные Access Token. Проверка Bearer-токенов на закрытых маршрутах пока не реализована.
+При попытке обновления от отключённого пользователя сервис закрывает сессию. При следующем входе сервис удаляет истёкшие сессии этого пользователя. Закрытие сессии останавливает дальнейший обмен и не отзывает уже выданные Access Token.
 
 ### Защита Auth Service
 
