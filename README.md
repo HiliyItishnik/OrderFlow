@@ -2,7 +2,7 @@
 
 OrderFlow — серверная часть интернет-магазина на Java. Проект охватывает весь путь заказа от корзины до доставки. Главная задача — согласовать работу склада и платёжного сервиса, когда покупатели одновременно оформляют заказы или связь с провайдером оплаты прерывается.
 
-**Этап 5 начат.** [API Gateway](#api-gateway) запускается как отдельное приложение. В Auth Service реализованы [регистрация пользователей](#регистрация-пользователей), [вход с выдачей JWT](#вход-и-выдача-jwt) и [обновление токенов](#обновление-токенов).
+**Этап 5.** Через [API Gateway](#api-gateway) доступны [регистрация пользователей](#регистрация-пользователей), [вход с выдачей JWT](#вход-и-выдача-jwt) и [обновление токенов](#обновление-токенов) в Auth Service.
 
 ## Проверка сборки
 
@@ -19,7 +19,7 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## API Gateway
 
-[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска достаточно JDK 21. Docker, база данных и запущенные микросервисы пока не нужны.
+[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска самого шлюза достаточно JDK 21. Для обработки запросов пользователей запустите также [Auth Service](#auth-service) в отдельном терминале.
 
 Соберите шлюз из корня проекта в PowerShell командой `.\mvnw.cmd -pl api-gateway -am clean verify`. В Linux, macOS или Git Bash используйте `./mvnw -pl api-gateway -am clean verify`. Запустите JAR из того же каталога.
 
@@ -35,7 +35,19 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 
 В Windows PowerShell используйте `curl.exe`. Ожидается HTTP 200 с телом `{"status":"UP"}` и одним заголовком `Correlation-ID: gateway-041`. Если порт 8080 занят, добавьте к запуску JAR `--server.port=18080` и измените порт в запросе. Для остановки нажмите Ctrl+C.
 
-Пока маршруты к микросервисам не настроены, шлюз возвращает HTTP 404 для неизвестных путей. Обращайтесь к Auth Service напрямую на порту 8081. [Интеграционный тест](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java) проверяет проксирование через временный HTTP-сервис и маршрут, доступный только во время теста.
+### Маршруты к Auth Service
+
+[Маршрут `auth-service`](api-gateway/src/main/resources/application.yaml) пересылает на `http://127.0.0.1:8081` только следующие POST-запросы. Путь, параметры запроса и JSON сохраняются. Используйте адреса без завершающего слеша.
+
+| Через шлюз | Назначение |
+| --- | --- |
+| `POST http://127.0.0.1:8080/api/v1/auth/register` | Регистрация |
+| `POST http://127.0.0.1:8080/api/v1/auth/login` | Вход |
+| `POST http://127.0.0.1:8080/api/v1/auth/refresh` | Обновление токенов |
+
+Если Auth Service слушает другой порт, перед запуском шлюза задайте переменную окружения процесса, например `$env:AUTH_SERVICE_URL = 'http://127.0.0.1:18081'` в PowerShell. Укажите адрес без пути. Шлюзу не нужны пароли базы данных и ключи JWT.
+
+Проверка `/actuator/health` на порту 8080 показывает состояние самого шлюза. Для проверки Auth Service используйте его порт. [Интеграционные тесты](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java) проверяют рабочий маршрут с временным HTTP-сервисом.
 
 ## Auth Service
 
@@ -86,10 +98,10 @@ docker compose exec postgres psql -U auth_user -d auth_db -c "SELECT id, author,
 
 ### Регистрация пользователей
 
-Отправьте `POST /api/v1/auth/register` с JSON в Swagger UI или выполните в PowerShell команду с тестовыми данными.
+Отправьте `POST /api/v1/auth/register` с JSON в Swagger UI или выполните в PowerShell команду с тестовыми данными. Примеры ниже используют шлюз на порту 8080. Для прямого обращения к Auth Service замените порт на 8081.
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8081/api/v1/auth/register `
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/auth/register `
     -ContentType 'application/json' -Body '{"email":"Buyer@example.org","password":"example-only-038"}'
 ```
 
@@ -106,7 +118,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8081/api/v1/auth/register `
 После регистрации отправьте `POST /api/v1/auth/login` с email и паролем. Пример PowerShell использует тестовую учётную запись из предыдущего раздела и выводит только тип и сроки действия токенов.
 
 ```powershell
-$tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8081/api/v1/auth/login `
+$tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/auth/login `
     -ContentType 'application/json' -Body '{"email":"buyer@example.org","password":"example-only-038"}'
 $tokens | Select-Object tokenType, expiresIn, refreshExpiresIn
 ```
@@ -127,7 +139,7 @@ $tokens | Select-Object tokenType, expiresIn, refreshExpiresIn
 Отправьте `POST /api/v1/auth/refresh` с полем `refreshToken` в JSON. В PowerShell используйте переменную `$tokens` из примера входа. Присвойте ей ответ целиком, чтобы при следующем обмене использовать новый Refresh Token.
 
 ```powershell
-$tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8081/api/v1/auth/refresh `
+$tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/auth/refresh `
     -ContentType 'application/json' -Body (@{refreshToken = $tokens.refreshToken} | ConvertTo-Json)
 $tokens | Select-Object tokenType, expiresIn, refreshExpiresIn
 ```
