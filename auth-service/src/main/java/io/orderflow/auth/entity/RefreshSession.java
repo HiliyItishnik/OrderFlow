@@ -1,6 +1,10 @@
 package io.orderflow.auth.entity;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -23,6 +27,9 @@ public class RefreshSession {
     @Column(name = "token_id", nullable = false, unique = true)
     private UUID tokenId;
 
+    @Column(name = "token_hash", length = 64)
+    private String tokenHash;
+
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -36,7 +43,27 @@ public class RefreshSession {
 
     public void rotate(Instant expiresAt) {
         tokenId = UUID.randomUUID();
+        tokenHash = null;
         this.expiresAt = expiresAt;
+    }
+
+    public void bindToken(String token) {
+        if (tokenHash != null) {
+            throw new IllegalStateException("Refresh token already assigned");
+        }
+        tokenHash = HexFormat.of().formatHex(digest(token));
+    }
+
+    public boolean matchesToken(String token) {
+        return tokenHash != null && MessageDigest.isEqual(HexFormat.of().parseHex(tokenHash), digest(token));
+    }
+
+    private static byte[] digest(String token) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     public UUID getId() {

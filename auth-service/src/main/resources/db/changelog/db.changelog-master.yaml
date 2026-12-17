@@ -17,3 +17,6 @@ databaseChangeLog:
   - include:
       file: changes/006-create-refresh-sessions.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/007-refresh-token-hash.sql
+      relativeToChangelogFile: true

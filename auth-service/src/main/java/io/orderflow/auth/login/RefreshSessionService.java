@@ -39,23 +39,24 @@ public class RefreshSessionService {
         Instant now = Instant.now();
         sessions.deleteExpired(user.getId(), now);
         var session = sessions.save(new RefreshSession(user.getId(), tokens.refreshExpiry(now)));
-        return tokens.issue(user, session, now);
+        return issue(user, session, now);
     }
 
     public TokenResponse refresh(String raw) {
         var claims = tokens.verifyRefresh(raw).orElseThrow(RefreshSessionService::invalidToken);
         // Commit any replay revocation before reporting the failure to the client.
-        var result = transactions.execute(status -> rotate(claims));
+        var result = transactions.execute(status -> rotate(claims, raw));
         return result.orElseThrow(RefreshSessionService::invalidToken);
     }
 
-    private Optional<TokenResponse> rotate(JwtTokenService.RefreshClaims claims) {
+    private Optional<TokenResponse> rotate(JwtTokenService.RefreshClaims claims, String raw) {
         var session = sessions.findByIdAndUserId(claims.sessionId(), claims.userId()).orElse(null);
         if (session == null) {
             return Optional.empty();
         }
         Instant now = Instant.now();
-        if (!session.getTokenId().equals(claims.tokenId()) || !session.getExpiresAt().isAfter(now)) {
+        if (!session.getTokenId().equals(claims.tokenId()) || !session.matchesToken(raw)
+                || !session.getExpiresAt().isAfter(now)) {
             sessions.delete(session);
             return Optional.empty();
         }
@@ -65,7 +66,13 @@ public class RefreshSessionService {
             return Optional.empty();
         }
         session.rotate(tokens.refreshExpiry(now));
-        return Optional.of(tokens.issue(user.get(), session, now));
+        return Optional.of(issue(user.get(), session, now));
+    }
+
+    private TokenResponse issue(User user, RefreshSession session, Instant now) {
+        var pair = tokens.issue(user, session, now);
+        session.bindToken(pair.refreshToken());
+        return pair;
     }
 
     private static ApiException invalidToken() {

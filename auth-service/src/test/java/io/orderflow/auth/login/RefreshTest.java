@@ -1,7 +1,10 @@
 package io.orderflow.auth.login;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -73,6 +76,28 @@ class RefreshTest {
         assertEquals("refresh", current.getStringClaim("token_use"));
         assertEquals("Bearer", rotated.path("tokenType").asText());
         success(refresh(rotated.path("refreshToken").asText()));
+    }
+
+    @Test
+    void storesOnlyTheCurrentRefreshDigestAndRejectsMismatches(@Autowired JdbcTemplate jdbc) throws Exception {
+        String original = registerAndLogin().path("refreshToken").asText();
+        UUID userId = users.findByEmail(email).orElseThrow().getId();
+        String query = "SELECT token_hash FROM auth.refresh_sessions WHERE user_id = ?";
+        assertEquals(sha256(original), jdbc.queryForObject(query, String.class, userId));
+
+        String rotated = success(refresh(original)).path("refreshToken").asText();
+        assertNotEquals(original, rotated);
+        assertEquals(sha256(rotated), jdbc.queryForObject(query, String.class, userId));
+
+        jdbc.update("UPDATE auth.refresh_sessions SET token_hash = ? WHERE user_id = ?", sha256(original), userId);
+        assertRejected(refresh(rotated));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM auth.refresh_sessions WHERE user_id = ?",
+                Integer.class, userId));
+    }
+
+    private static String sha256(String value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test
