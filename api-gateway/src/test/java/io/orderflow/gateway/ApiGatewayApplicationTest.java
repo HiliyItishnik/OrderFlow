@@ -15,6 +15,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -96,6 +98,70 @@ class ApiGatewayApplicationTest {
     }
 
     @Test
+    void forwardsVerifiedIdentityAndReplacesAllClientValues() {
+        String token = TestTokens.withClaim("roles", List.of("ROLE_USER", "ROLE_SUPPORT", "ROLE_USER"));
+        var result = client.get().uri("/test/identity")
+                .headers(h -> h.setBearerAuth(token))
+                .header("x-user-id", "forged", "other")
+                .header("X-USER-ROLES", "ROLE_ADMIN", "ROLE_OWNER")
+                .header(CorrelationId.HEADER, "gateway-044")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Received-Id", "gateway-044")
+                .expectHeader().doesNotExist("X-User-Id")
+                .expectHeader().doesNotExist("X-User-Roles")
+                .expectBody().returnResult();
+        assertEquals(List.of(TestTokens.SUBJECT), result.getResponseHeaders().get("X-Received-User-Id"));
+        assertEquals(List.of("ROLE_USER,ROLE_SUPPORT"), result.getResponseHeaders().get("X-Received-User-Roles"));
+    }
+
+    @Test
+    void doesNotAllowConnectionOptionsToRemoveVerifiedIdentity() {
+        client.get().uri("/test/identity")
+                .headers(h -> h.setBearerAuth(TestTokens.access()))
+                .header(HttpHeaders.CONNECTION, "keep-alive, X-User-Id, x-user-roles")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Received-User-Id", TestTokens.SUBJECT)
+                .expectHeader().valueEquals("X-Received-User-Roles", "ROLE_USER");
+    }
+
+    @Test
+    void doesNotForwardClientRolesWhenTokenHasNoRoles() {
+        client.get().uri("/test/identity")
+                .headers(h -> h.setBearerAuth(TestTokens.withClaim("roles", List.of())))
+                .header("X-User-Roles", "ROLE_ADMIN")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Received-User-Id", TestTokens.SUBJECT)
+                .expectHeader().doesNotExist("X-Received-User-Roles");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"register", "login", "refresh"})
+    void stripsIdentityOnPublicRoutesEvenWithBearerToken(String operation) {
+        client.post().uri("/api/v1/auth/" + operation)
+                .headers(h -> h.setBearerAuth(TestTokens.access()))
+                .header("x-user-id", "forged")
+                .header("X-USER-ROLES", "ROLE_ADMIN")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}").exchange()
+                .expectStatus().is2xxSuccessful()
+                .expectHeader().doesNotExist("X-Received-User-Id")
+                .expectHeader().doesNotExist("X-Received-User-Roles");
+    }
+
+    @Test
+    void clientIdentityHeadersCannotReplaceAuthentication() {
+        client.get().uri("/test/identity")
+                .header("X-User-Id", TestTokens.SUBJECT)
+                .header("X-User-Roles", "ROLE_ADMIN")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().doesNotExist("X-Received-Uri");
+    }
+
+    @Test
     void expiredAccessTokenDoesNotBlockPublicRefresh() {
         client.post().uri("/api/v1/auth/refresh")
                 .headers(h -> h.setBearerAuth(TestTokens.expired()))
@@ -137,6 +203,8 @@ class ApiGatewayApplicationTest {
                 TestTokens.withClaim("sub", "invalid-id"),
                 TestTokens.withClaim("jti", null),
                 TestTokens.withClaim("roles", "ROLE_ADMIN"),
+                TestTokens.withClaim("roles", List.of("ROLE_USER,ROLE_ADMIN")),
+                TestTokens.withClaim("roles", List.of("ROLE_USER\r\nX-Other: value")),
                 TestTokens.withClaim("exp", null),
                 TestTokens.withClaim("iat", null),
                 TestTokens.withClaim("iat", future),
@@ -144,7 +212,15 @@ class ApiGatewayApplicationTest {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    static class AuthServiceStub {
+    static class DownstreamStub {
+        @Bean
+        RouteLocator protectedTestRoute(RouteLocatorBuilder builder, DisposableServer downstream) {
+            return builder.routes()
+                    .route("identity-test", route -> route.path("/test/identity")
+                            .uri("http://127.0.0.1:" + downstream.port()))
+                    .build();
+        }
+
         @Bean
         RouterFunction<ServerResponse> protectedEndpoint() {
             return RouterFunctions.route().GET("/test/principal", request ->
@@ -157,13 +233,18 @@ class ApiGatewayApplicationTest {
         @Bean(destroyMethod = "disposeNow")
         DisposableServer downstream() {
             return HttpServer.create().host("127.0.0.1").port(0)
-                    .handle((request, response) -> response
-                            .status(request.path().endsWith("/register") ? 201 : 200)
-                            .header("X-Received-Uri", request.uri())
-                            .header("X-Received-Id", request.requestHeaders().get(CorrelationId.HEADER))
-                            .header("Content-Type", request.requestHeaders().get("Content-Type"))
-                            .header(CorrelationId.HEADER, "downstream")
-                            .send(request.receive().retain()))
+                    .handle((request, response) -> {
+                        var headers = request.requestHeaders();
+                        headers.getAll("X-User-Id").forEach(id -> response.addHeader("X-Received-User-Id", id));
+                        headers.getAll("X-User-Roles").forEach(roles ->
+                                response.addHeader("X-Received-User-Roles", roles));
+                        return response.status(request.path().endsWith("/register") ? 201 : 200)
+                                .header("X-Received-Uri", request.uri())
+                                .header("X-Received-Id", headers.get(CorrelationId.HEADER))
+                                .header("Content-Type", headers.get("Content-Type", MediaType.APPLICATION_JSON_VALUE))
+                                .header(CorrelationId.HEADER, "downstream")
+                                .send(request.receive().retain());
+                    })
                     .bindNow();
         }
 

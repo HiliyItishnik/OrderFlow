@@ -3,6 +3,7 @@ package io.orderflow.gateway.security;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -11,6 +12,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.util.Assert;
 
 final class AccessTokenValidator implements OAuth2TokenValidator<Jwt> {
+    private static final Pattern ROLE_NAME = Pattern.compile("[A-Z0-9._-]{1,64}");
     private final String issuer;
 
     AccessTokenValidator(String issuer) {
@@ -28,7 +30,7 @@ final class AccessTokenValidator implements OAuth2TokenValidator<Jwt> {
                 && token.getExpiresAt() != null && token.getExpiresAt().isAfter(now)
                 && isUuid(token.getSubject()) && isUuid(token.getId())
                 && token.getClaims().get("roles") instanceof List<?> roles
-                && roles.stream().allMatch(role -> role instanceof String name && !name.isBlank())) {
+                && roles.stream().allMatch(role -> role instanceof String name && ROLE_NAME.matcher(name).matches())) {
             return OAuth2TokenValidatorResult.success();
         }
         return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));

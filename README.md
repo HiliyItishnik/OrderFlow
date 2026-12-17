@@ -75,6 +75,19 @@ Invoke-RestMethod -Uri http://127.0.0.1:8080/actuator -Headers @{Authorization =
 
 С действительным токеном шлюз вернёт HTTP 200 и ссылки Actuator. При отсутствии токена, ошибке проверки или передаче Refresh Token шлюз вернёт HTTP 401 с заголовком `WWW-Authenticate: Bearer`, `Correlation-ID` и телом `application/problem+json`. Для неизвестного пути после успешной проверки токена ответ будет HTTP 404.
 
+### Передача пользователя в микросервисы
+
+На защищённых маршрутах [фильтр шлюза](api-gateway/src/main/java/io/orderflow/gateway/security/UserHeadersFilter.java) формирует два заголовка исходящего запроса из проверенного Access Token. Имена определены в [UserHeaders](shared/common-security/src/main/java/io/orderflow/common/security/UserHeaders.java) модуля `common-security`.
+
+| Заголовок | Источник и формат | Пример |
+| --- | --- | --- |
+| `X-User-Id` | UUID пользователя из `sub` | `550e8400-e29b-41d4-a716-446655440000` |
+| `X-User-Roles` | Роли из `roles` через запятую без пробелов и повторов. При пустом списке заголовок отсутствует. | `ROLE_ADMIN,ROLE_USER` |
+
+Шлюз удаляет все переданные клиентом значения этих заголовков. На публичных маршрутах регистрации, входа и обновления токенов оба заголовка отсутствуют. Чтобы однозначно разделять роли, шлюз принимает имена длиной от 1 до 64 символов из заглавных латинских букв, цифр, точки, дефиса и подчёркивания. Некорректное имя роли приводит к HTTP 401.
+
+Микросервис может доверять этим заголовкам только при подтверждённом источнике запроса. Если клиент может вызвать сервис в обход шлюза, одних заголовков для авторизации недостаточно. Рабочие маршруты к Auth Service пока публичные. Передачу данных на защищённом маршруте проверяет [интеграционный тест](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java).
+
 ## Auth Service
 
 Для запуска [Auth Service](auth-service/src/main/java/io/orderflow/auth/AuthServiceApplication.java) нужны JDK 21 и PostgreSQL. Из корня репозитория соберите приложение вместе с `common-web`. Локально тесты запускают миграции на H2 в режиме PostgreSQL без Docker. В GitHub Actions те же тесты используют отдельный PostgreSQL 17.
@@ -250,7 +263,7 @@ var event = EventEnvelope.create("OrderCreated", 1, payload.orderId(), "request-
 
 ### Common Security
 
-[common-security](shared/common-security/pom.xml) — JAR-библиотека для общих компонентов безопасности в пакете `io.orderflow.common.security`. Версию `spring-security-core` задаёт Spring Boot BOM. Модуль не зависит от Spring MVC или WebFlux. Проверка JWT и правила доступа пока не реализованы.
+[common-security](shared/common-security/pom.xml) содержит константы [заголовков пользователя](#передача-пользователя-в-микросервисы) в пакете `io.orderflow.common.security`. Версию `spring-security-core` задаёт Spring Boot BOM. Модуль не зависит от Spring MVC или WebFlux. Шлюз проверяет JWT, а правила доступа каждый сервис определяет самостоятельно.
 
 Чтобы подключить библиотеку, добавьте в `dependencies` нужного сервиса:
 
