@@ -29,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -145,6 +146,54 @@ class RefreshTest {
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
         assertTrue(response.getHeaders().getCacheControl().contains("no-store"));
         assertFalse(response.hasBody());
+    }
+
+    @Test
+    void expiryRolesAndLogoutFollowTheAccessTokenLifetime() throws Exception {
+        JsonNode pair = registerAndLogin();
+        var access = SignedJWT.parse(pair.path("accessToken").asText());
+        var claims = access.getJWTClaimsSet();
+        var expired = new JWTClaimsSet.Builder(claims)
+                .issueTime(Date.from(Instant.now().minusSeconds(901)))
+                .expirationTime(Date.from(Instant.now().minusSeconds(1))).build();
+        var forbidden = new JWTClaimsSet.Builder(claims).claim("roles", List.of("ROLE_GUEST")).build();
+        assertEquals(HttpStatus.UNAUTHORIZED, profile(signed(access, expired, keys.access())).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, profile(signed(access, forbidden, keys.access())).getStatusCode());
+        assertEquals(HttpStatus.OK, profile(access.serialize()).getStatusCode());
+        String refreshToken = pair.path("refreshToken").asText();
+        assertLoggedOut(refreshToken);
+        assertRejected(refresh(refreshToken));
+        assertEquals(HttpStatus.OK, profile(access.serialize()).getStatusCode());
+    }
+
+    @Test
+    void logoutAndRefreshRaceCannotLeaveAUsableRefreshToken() throws Exception {
+        String original = registerAndLogin().path("refreshToken").asText();
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var rotation = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return refresh(original);
+            });
+            var logout = pool.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                assertLoggedOut(original);
+                return null;
+            });
+            logout.get(15, TimeUnit.SECONDS);
+            var result = rotation.get(15, TimeUnit.SECONDS);
+            if (result.getStatusCode() == HttpStatus.OK) {
+                assertRejected(refresh(success(result).path("refreshToken").asText()));
+            } else {
+                assertRejected(result);
+            }
+            assertRejected(refresh(original));
+        }
+    }
+
+    private ResponseEntity<JsonNode> profile(String accessToken) {
+        var request = RequestEntity.get("/api/v1/users/me").header("Authorization", "Bearer " + accessToken).build();
+        return client.exchange(request, JsonNode.class);
     }
 
     @Test

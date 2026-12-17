@@ -243,6 +243,17 @@ Remove-Variable tokens
 
 Успешный и повторный запросы возвращают HTTP 204 без тела. Недействительный токен тоже даёт 204, не изменяя сессии. Пустое поле, строка длиннее 4096 символов или некорректный JSON дают HTTP 400.
 
+### Проверка авторизации
+
+[Интеграционный сценарий](infrastructure/tests/auth-flow.ps1) запускает собранные JAR на временных портах с отдельными RSA-ключами. Он проверяет регистрацию, конфликт email, вход, доступ к профилю, ротацию, повторный выход и отказ после отзыва. Для проверки используйте только отдельную тестовую базу, поскольку сценарий применяет миграции и создаёт тестового пользователя.
+
+В PowerShell 7 после `.\mvnw.cmd verify` укажите адрес тестовой PostgreSQL с базой `auth_db` и пользователем `auth_user`. Ниже использован пример порта. При необходимости задайте пароль в `AUTH_TEST_DB_PASSWORD` вместо тестового значения `test`.
+
+```powershell
+$env:AUTH_TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:25432/auth_db'
+./infrastructure/tests/auth-flow.ps1
+```
+
 ### Защита Auth Service
 
 [SecurityConfig](auth-service/src/main/java/io/orderflow/auth/config/SecurityConfig.java) разрешает регистрацию, вход, обмен Refresh Token, выход и GET-запросы к `/actuator/health`, Swagger UI и OpenAPI без Access Token. Остальные маршруты требуют аутентификации. Spring Security не создаёт стандартного пользователя и не сохраняет аутентификацию в HTTP-сессии.
