@@ -28,10 +28,15 @@ import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
 import org.springframework.util.Assert;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 @Configuration(proxyBeanMethods = false)
 public class GatewaySecurityConfig {
+    private static final String USER = "ROLE_USER";
+    private static final String ADMIN = "ROLE_ADMIN";
+    private static final String[] CATALOG = {"/api/v1/products/**", "/api/v1/categories/**"};
+
     @Bean
     ReactiveJwtDecoder accessTokenDecoder(@Value("${auth.jwt.access-secret}") String secret,
             @Value("${auth.jwt.issuer}") String issuer) {
@@ -65,10 +70,18 @@ public class GatewaySecurityConfig {
         var converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(roles);
         var authenticationConverter = new ReactiveJwtAuthenticationConverterAdapter(converter);
-        var unauthorized = unauthorized(mapper);
+        ServerAuthenticationEntryPoint unauthorized = (exchange, ex) ->
+                writeProblem(exchange, mapper, HttpStatus.UNAUTHORIZED, "Требуется действительный Access Token.");
         return stateless(http)
-                .authorizeExchange(routes -> routes.anyExchange().authenticated())
-                .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized))
+                .authorizeExchange(routes -> routes
+                        .pathMatchers("/actuator/**", "/api/v1/admin/**").hasAuthority(ADMIN)
+                        .pathMatchers(HttpMethod.GET, CATALOG).hasAnyAuthority(USER, ADMIN)
+                        .pathMatchers(HttpMethod.HEAD, CATALOG).hasAnyAuthority(USER, ADMIN)
+                        .pathMatchers(CATALOG).hasAuthority(ADMIN)
+                        .anyExchange().hasAnyAuthority(USER, ADMIN))
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized)
+                        .accessDeniedHandler((exchange, ex) -> writeProblem(exchange, mapper,
+                                HttpStatus.FORBIDDEN, "Недостаточно прав для доступа к ресурсу.")))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(unauthorized)
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(authenticationConverter)))
                 .build();
@@ -81,16 +94,17 @@ public class GatewaySecurityConfig {
                 .requestCache(ServerHttpSecurity.RequestCacheSpec::disable);
     }
 
-    private static ServerAuthenticationEntryPoint unauthorized(ObjectMapper mapper) {
-        var type = new ApiProblemType("UNAUTHORIZED", HttpStatus.UNAUTHORIZED, "Unauthorized");
-        return (exchange, ex) -> {
-            var response = exchange.getResponse();
-            response.setStatusCode(HttpStatus.UNAUTHORIZED);
+    private static Mono<Void> writeProblem(ServerWebExchange exchange, ObjectMapper mapper,
+            HttpStatus status, String detail) {
+        var response = exchange.getResponse();
+        response.setStatusCode(status);
+        if (status == HttpStatus.UNAUTHORIZED) {
             response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-            response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
-            var problem = type.create("Требуется действительный Access Token.", exchange.getRequest().getURI());
-            return response.writeWith(Mono.fromCallable(() ->
-                    response.bufferFactory().wrap(mapper.writeValueAsBytes(problem))));
-        };
+        }
+        response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+        var type = new ApiProblemType(status.name(), status, status.getReasonPhrase());
+        var problem = type.create(detail, exchange.getRequest().getURI());
+        return response.writeWith(Mono.fromCallable(() ->
+                response.bufferFactory().wrap(mapper.writeValueAsBytes(problem))));
     }
 }

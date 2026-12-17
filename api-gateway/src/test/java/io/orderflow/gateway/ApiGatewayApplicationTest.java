@@ -10,6 +10,7 @@ import java.util.stream.Stream;
 import io.orderflow.common.web.CorrelationId;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,6 +20,7 @@ import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -46,8 +48,54 @@ class ApiGatewayApplicationTest {
 
     @Test
     void doesNotExposeGatewayManagementRoutes() {
-        client.get().uri("/actuator/gateway/routes").headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
+        client.get().uri("/actuator/gateway/routes")
+                .headers(h -> h.setBearerAuth(TestTokens.withClaim("roles", List.of("ROLE_ADMIN")))).exchange()
                 .expectStatus().isNotFound();
+    }
+
+    @Test
+    void requiresAdminForActuatorIndex() {
+        client.get().uri("/actuator").headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
+                .expectStatus().isForbidden();
+        String token = TestTokens.withClaim("roles", List.of("ROLE_USER", "ROLE_ADMIN"));
+        client.get().uri("/actuator").headers(h -> h.setBearerAuth(token)).exchange()
+                .expectStatus().isOk();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"GET, /api/v1/admin", "GET, /api/v1/admin/users/1", "POST, /api/v1/products",
+                   "PUT, /api/v1/categories/1", "PATCH, /api/v1/products/1", "DELETE, /api/v1/categories/1"})
+    void onlyAdminCanAccessRestrictedRoutes(String method, String path) {
+        client.method(HttpMethod.valueOf(method)).uri(path + "?probe=45")
+                .headers(h -> h.setBearerAuth(TestTokens.access()))
+                .header("X-User-Roles", "ROLE_ADMIN")
+                .header(CorrelationId.HEADER, "gateway-045").exchange()
+                .expectStatus().isForbidden()
+                .expectHeader().doesNotExist("X-Received-Uri")
+                .expectHeader().doesNotExist(HttpHeaders.WWW_AUTHENTICATE)
+                .expectHeader().valueEquals(CorrelationId.HEADER, "gateway-045")
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody().jsonPath("$.code").isEqualTo("FORBIDDEN")
+                .jsonPath("$.status").isEqualTo(403)
+                .jsonPath("$.instance").isEqualTo(path);
+
+        String token = TestTokens.withClaim("roles", List.of("ROLE_ADMIN"));
+        client.method(HttpMethod.valueOf(method)).uri(path).headers(h -> h.setBearerAuth(token)).exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Received-Uri", path)
+                .expectHeader().valueEquals("X-Received-User-Roles", "ROLE_ADMIN");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"GET, /api/v1/products/1", "HEAD, /api/v1/categories", "POST, /api/v1/orders"})
+    void bothRolesCanUseStandardRoutes(String method, String path) {
+        for (String role : List.of("ROLE_USER", "ROLE_ADMIN")) {
+            String token = TestTokens.withClaim("roles", List.of(role));
+            client.method(HttpMethod.valueOf(method)).uri(path).headers(h -> h.setBearerAuth(token)).exchange()
+                    .expectStatus().isOk()
+                    .expectHeader().valueEquals("X-Received-Uri", path)
+                    .expectHeader().valueEquals("X-Received-User-Roles", role);
+        }
     }
 
     @Test
@@ -126,15 +174,16 @@ class ApiGatewayApplicationTest {
                 .expectHeader().valueEquals("X-Received-User-Roles", "ROLE_USER");
     }
 
-    @Test
-    void doesNotForwardClientRolesWhenTokenHasNoRoles() {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ROLE_SUPPORT", "ADMIN"})
+    void rejectsTokensWithoutRecognizedRoles(String role) {
+        var roles = role.isEmpty() ? List.of() : List.of(role);
         client.get().uri("/test/identity")
-                .headers(h -> h.setBearerAuth(TestTokens.withClaim("roles", List.of())))
+                .headers(h -> h.setBearerAuth(TestTokens.withClaim("roles", roles)))
                 .header("X-User-Roles", "ROLE_ADMIN")
                 .exchange()
-                .expectStatus().isOk()
-                .expectHeader().valueEquals("X-Received-User-Id", TestTokens.SUBJECT)
-                .expectHeader().doesNotExist("X-Received-User-Roles");
+                .expectStatus().isForbidden()
+                .expectHeader().doesNotExist("X-Received-Uri");
     }
 
     @ParameterizedTest
@@ -216,7 +265,8 @@ class ApiGatewayApplicationTest {
         @Bean
         RouteLocator protectedTestRoute(RouteLocatorBuilder builder, DisposableServer downstream) {
             return builder.routes()
-                    .route("identity-test", route -> route.path("/test/identity")
+                    .route("protected-test", route -> route.path("/test/identity", "/api/v1/admin/**",
+                            "/api/v1/products/**", "/api/v1/categories/**", "/api/v1/orders/**")
                             .uri("http://127.0.0.1:" + downstream.port()))
                     .build();
         }
