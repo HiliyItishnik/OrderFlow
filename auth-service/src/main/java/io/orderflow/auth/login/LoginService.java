@@ -1,14 +1,14 @@
 package io.orderflow.auth.login;
 
 import java.nio.charset.StandardCharsets;
-import java.util.UUID;
 
-import io.orderflow.auth.entity.User;
-import io.orderflow.auth.repository.UserRepository;
 import io.orderflow.common.web.ApiException;
 import io.orderflow.common.web.ApiProblemType;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.authentication.AccountStatusException;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -16,16 +16,12 @@ public class LoginService {
     private static final ApiProblemType INVALID_CREDENTIALS =
             new ApiProblemType("INVALID_CREDENTIALS", HttpStatus.UNAUTHORIZED, "Invalid credentials");
 
-    private final UserRepository users;
-    private final PasswordEncoder encoder;
+    private final AuthenticationManager authentication;
     private final RefreshSessionService sessions;
-    private final String dummyHash;
 
-    public LoginService(UserRepository users, PasswordEncoder encoder, RefreshSessionService sessions) {
-        this.users = users;
-        this.encoder = encoder;
+    public LoginService(AuthenticationManager authentication, RefreshSessionService sessions) {
+        this.authentication = authentication;
         this.sessions = sessions;
-        this.dummyHash = encoder.encode(UUID.randomUUID().toString());
     }
 
     public TokenResponse login(LoginRequest request) {
@@ -34,16 +30,18 @@ public class LoginService {
             throw invalidCredentials();
         }
 
-        var user = users.findWithRolesByEmail(request.email());
-        // Perform the same BCrypt work even when the account does not exist.
-        String hash = user.map(User::getPasswordHash).orElse(dummyHash);
-        if (!encoder.matches(password, hash)) {
+        var credentials = UsernamePasswordAuthenticationToken.unauthenticated(request.email(), password);
+        try {
+            var principal = (AccountDetailsService.Account) authentication.authenticate(credentials).getPrincipal();
+            return sessions.open(principal.id());
+        } catch (BadCredentialsException | AccountStatusException ex) {
             throw invalidCredentials();
+        } finally {
+            credentials.eraseCredentials();
         }
-        return sessions.open(user.filter(User::isEnabled).orElseThrow(LoginService::invalidCredentials));
     }
 
-    private static ApiException invalidCredentials() {
+    static ApiException invalidCredentials() {
         return new ApiException(INVALID_CREDENTIALS, "Неверный email или пароль.");
     }
 }

@@ -172,7 +172,9 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/auth/register `
 
 ### Вход и выдача JWT
 
-После регистрации отправьте `POST /api/v1/auth/login` с email и паролем. Пример PowerShell использует тестовую учётную запись из предыдущего раздела и выводит только тип и сроки действия токенов.
+После регистрации отправьте `POST /api/v1/auth/login` с email и паролем. [AccountDetailsService](auth-service/src/main/java/io/orderflow/auth/login/AccountDetailsService.java) загружает учётную запись по нормализованному email. Spring Security проверяет пароль через BCrypt и удаляет учётные данные из результата аутентификации. Перед открытием сессии сервис повторно проверяет активность пользователя по UUID.
+
+Пример PowerShell использует тестовую учётную запись из предыдущего раздела и выводит только тип и сроки действия токенов.
 
 ```powershell
 $tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/auth/login `

@@ -20,6 +20,9 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
@@ -29,6 +32,7 @@ import org.springframework.test.context.ActiveProfiles;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +81,21 @@ class LoginTest {
         assertNotEquals(apiToken.getId(), refreshToken.getId());
         assertThrows(JwtException.class, () -> accessDecoder.decode(refresh));
         assertThrows(JwtException.class, () -> refreshDecoder.decode(access));
+    }
+
+    @Test
+    void authenticatesByNormalizedEmailAndErasesCredentials(@Autowired AuthenticationManager authentication) {
+        String id = register(PASSWORD);
+        var request = UsernamePasswordAuthenticationToken.unauthenticated(" " + email.toUpperCase(Locale.ROOT),
+                PASSWORD);
+        var result = authentication.authenticate(request);
+        var account = (AccountDetailsService.Account) result.getPrincipal();
+        assertEquals(id, account.id().toString());
+        assertEquals(email, result.getName());
+        var roles = result.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
+        assertEquals(List.of("ROLE_USER"), roles);
+        assertNull(result.getCredentials());
+        assertNull(account.getPassword());
     }
 
     @Test

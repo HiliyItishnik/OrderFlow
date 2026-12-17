@@ -2,6 +2,7 @@ package io.orderflow.auth.login;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 import io.orderflow.auth.entity.RefreshSession;
 import io.orderflow.auth.entity.User;
@@ -33,7 +34,8 @@ public class RefreshSessionService {
     }
 
     @Transactional
-    public TokenResponse open(User user) {
+    public TokenResponse open(UUID userId) {
+        var user = users.findById(userId).filter(User::isEnabled).orElseThrow(LoginService::invalidCredentials);
         Instant now = Instant.now();
         sessions.deleteExpired(user.getId(), now);
         var session = sessions.save(new RefreshSession(user.getId(), tokens.refreshExpiry(now)));
