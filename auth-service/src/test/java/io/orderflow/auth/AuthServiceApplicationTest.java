@@ -48,6 +48,8 @@ class AuthServiceApplicationTest {
         assertEquals("Токены выданы", login.path("200").path("description").asText());
         var refresh = response.getBody().at("/paths/~1api~1v1~1auth~1refresh/post/responses");
         assertEquals("Токены обновлены", refresh.path("200").path("description").asText());
+        var logout = response.getBody().at("/paths/~1api~1v1~1auth~1logout/post/responses");
+        assertEquals("Сессия закрыта или отсутствует", logout.path("204").path("description").asText());
     }
 
     @Test

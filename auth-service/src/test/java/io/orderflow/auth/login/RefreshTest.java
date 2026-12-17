@@ -111,6 +111,43 @@ class RefreshTest {
     }
 
     @Test
+    void logoutIsIdempotentAndRevokesOnlyTheSignedSession() {
+        String old = registerAndLogin().path("refreshToken").asText();
+        String rotated = success(refresh(old)).path("refreshToken").asText();
+        String independent = login().path("refreshToken").asText();
+        assertLoggedOut(old);
+        assertRejected(refresh(rotated));
+        assertLoggedOut(old);
+        success(refresh(independent));
+    }
+
+    @Test
+    void logoutRequiresAValidRefreshSignatureToRevokeAnything() throws Exception {
+        var pair = registerAndLogin();
+        var token = SignedJWT.parse(pair.path("refreshToken").asText());
+        assertLoggedOut(signed(token, token.getJWTClaimsSet(), keys.access()));
+        assertLoggedOut(pair.path("accessToken").asText());
+        assertLoggedOut("invalid");
+        var current = success(refresh(token.serialize())).path("refreshToken").asText();
+        assertLoggedOut(current);
+        assertRejected(refresh(current));
+    }
+
+    @Test
+    void missingLogoutTokenGetsFieldError() {
+        var response = client.postForEntity("/api/v1/auth/logout", Map.of(), JsonNode.class);
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("refreshToken", response.getBody().at("/errors/0/field").asText());
+    }
+
+    private void assertLoggedOut(String raw) {
+        var response = client.postForEntity("/api/v1/auth/logout", Map.of("refreshToken", raw), String.class);
+        assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
+        assertTrue(response.getHeaders().getCacheControl().contains("no-store"));
+        assertFalse(response.hasBody());
+    }
+
+    @Test
     void onlyOneConcurrentExchangeSucceeds() throws Exception {
         String token = registerAndLogin().path("refreshToken").asText();
         var start = new CyclicBarrier(2);

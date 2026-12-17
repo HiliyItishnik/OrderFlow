@@ -49,6 +49,12 @@ public class RefreshSessionService {
         return result.orElseThrow(RefreshSessionService::invalidToken);
     }
 
+    public void logout(String raw) {
+        // A concurrent rotation may have replaced the token. Revoke the signed session, not just its last token.
+        tokens.verifyRefresh(raw).ifPresent(claims -> transactions.executeWithoutResult(status ->
+                sessions.findByIdAndUserId(claims.sessionId(), claims.userId()).ifPresent(sessions::delete)));
+    }
+
     private Optional<TokenResponse> rotate(JwtTokenService.RefreshClaims claims, String raw) {
         var session = sessions.findByIdAndUserId(claims.sessionId(), claims.userId()).orElse(null);
         if (session == null) {

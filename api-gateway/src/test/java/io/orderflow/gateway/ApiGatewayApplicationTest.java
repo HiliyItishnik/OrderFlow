@@ -131,7 +131,7 @@ class ApiGatewayApplicationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"register", "login", "refresh"})
+    @ValueSource(strings = {"register", "login", "refresh", "logout"})
     void forwardsAuthPostsWithoutRewritingRequest(String operation) {
         String uri = "/api/v1/auth/" + operation + "?probe=42";
         String body = "{\"probe\":42}";
@@ -212,7 +212,7 @@ class ApiGatewayApplicationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"register", "login", "refresh"})
+    @ValueSource(strings = {"register", "login", "refresh", "logout"})
     void stripsIdentityOnPublicRoutesEvenWithBearerToken(String operation) {
         client.post().uri("/api/v1/auth/" + operation)
                 .headers(h -> h.setBearerAuth(TestTokens.access()))

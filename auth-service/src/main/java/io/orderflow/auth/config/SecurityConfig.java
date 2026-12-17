@@ -57,13 +57,14 @@ public class SecurityConfig {
         var register = paths.matcher(HttpMethod.POST, RegistrationController.PATH);
         var login = paths.matcher(HttpMethod.POST, LoginController.PATH);
         var refresh = paths.matcher(HttpMethod.POST, LoginController.REFRESH_PATH);
+        var logout = paths.matcher(HttpMethod.POST, LoginController.LOGOUT_PATH);
         return http
-                .csrf(csrf -> csrf.ignoringRequestMatchers(register, login, refresh))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(register, login, refresh, logout))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .logout(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(register, login, refresh).permitAll()
+                        .requestMatchers(register, login, refresh, logout).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/swagger-ui.html", "/swagger-ui/**",
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
                         .anyRequest().authenticated())

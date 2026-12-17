@@ -4,7 +4,7 @@ OrderFlow — серверная часть интернет-магазина н
 
 [План разработки](docs/roadmap.md) включает 200 пунктов и 24 обязательных сценария проверки. Номера этапов в ранних коммитах могут отличаться от исходного плана.
 
-[API Gateway](#api-gateway) проверяет [JWT Access Token](#проверка-access-token) и направляет запросы [регистрации](#регистрация-пользователей), [входа](#вход-и-выдача-jwt) и [обновления токенов](#обновление-токенов) в Auth Service.
+[API Gateway](#api-gateway) проверяет [JWT Access Token](#проверка-access-token) и направляет запросы [регистрации](#регистрация-пользователей), [входа](#вход-и-выдача-jwt), [обновления токенов](#обновление-токенов) и [выхода](#выход-из-сессии) в Auth Service.
 
 ## Проверка сборки
 
@@ -21,7 +21,7 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## API Gateway
 
-[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска нужны JDK 21 и [открытый ключ Access Token](#ключи-jwt). Для регистрации, входа и обновления токенов запустите также [Auth Service](#auth-service) в отдельном терминале.
+[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска нужны JDK 21 и [открытый ключ Access Token](#ключи-jwt). Для регистрации, входа, обновления токенов и выхода запустите также [Auth Service](#auth-service) в отдельном терминале.
 
 Соберите шлюз из корня проекта в PowerShell командой `.\mvnw.cmd -pl api-gateway -am clean verify`. В Linux, macOS или Git Bash используйте `./mvnw -pl api-gateway -am clean verify`. Тесты генерируют временный ключ. Для запуска JAR передайте шлюзу только ключ Access Token и при необходимости адрес издателя. Пример PowerShell для `.env` в формате `KEY=value` без кавычек:
 
@@ -56,6 +56,7 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 | `POST http://127.0.0.1:8080/api/v1/auth/register` | Регистрация |
 | `POST http://127.0.0.1:8080/api/v1/auth/login` | Вход |
 | `POST http://127.0.0.1:8080/api/v1/auth/refresh` | Обновление токенов |
+| `POST http://127.0.0.1:8080/api/v1/auth/logout` | Выход из сессии |
 
 Если Auth Service слушает другой порт, перед запуском шлюза задайте переменную окружения процесса, например `$env:AUTH_SERVICE_URL = 'http://127.0.0.1:18081'` в PowerShell. Укажите адрес без пути. Адрес маршрута можно менять независимо от значения `AUTH_JWT_ISSUER`.
 
@@ -63,7 +64,7 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 
 ### Проверка Access Token
 
-Без Access Token доступны только `GET /actuator/health` и три POST-маршрута из таблицы. На этих маршрутах шлюз игнорирует Bearer-токен, поэтому истёкший Access Token не мешает обновлению. На остальных маршрутах передавайте заголовок `Authorization: Bearer <accessToken>`.
+Без Access Token доступны только `GET /actuator/health` и четыре POST-маршрута из таблицы. На этих маршрутах шлюз игнорирует Bearer-токен, поэтому истёкший Access Token не мешает обновлению. На остальных маршрутах передавайте заголовок `Authorization: Bearer <accessToken>`.
 
 [Spring Security](api-gateway/src/main/java/io/orderflow/gateway/security/GatewaySecurityConfig.java) проверяет подпись RS256 локально с помощью открытого ключа `AUTH_JWT_ACCESS_PUBLIC_KEY`. Шлюз и Auth Service должны использовать одинаковый `AUTH_JWT_ISSUER`. Закрытые ключи доступны только Auth Service.
 
@@ -76,7 +77,7 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 | Маршрут | Методы | Доступ |
 | --- | --- | --- |
 | `/actuator/health` | GET | Публичный |
-| `/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/refresh` | POST | Публичный |
+| `/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout` | POST | Публичный |
 | `/actuator/**`, `/api/v1/admin/**` | Все остальные запросы к этим путям | `ROLE_ADMIN` |
 | `/api/v1/products/**`, `/api/v1/categories/**` | GET, HEAD | `ROLE_USER` или `ROLE_ADMIN` |
 | Те же пути каталога | Остальные методы | `ROLE_ADMIN` |
@@ -104,7 +105,7 @@ $headers = @{Authorization = "Bearer $($tokens.accessToken)"}
 | `X-User-Id` | UUID пользователя из `sub` | `550e8400-e29b-41d4-a716-446655440000` |
 | `X-User-Roles` | Роли из `roles` через запятую без пробелов и повторов. | `ROLE_ADMIN,ROLE_USER` |
 
-Шлюз удаляет все переданные клиентом значения этих заголовков. На публичных маршрутах регистрации, входа и обновления токенов оба заголовка отсутствуют. Чтобы однозначно разделять роли, шлюз принимает имена длиной от 1 до 64 символов из заглавных латинских букв, цифр, точки, дефиса и подчёркивания. Некорректное имя роли приводит к HTTP 401.
+Шлюз удаляет все переданные клиентом значения этих заголовков. На публичных маршрутах регистрации, входа, обновления токенов и выхода оба заголовка отсутствуют. Чтобы однозначно разделять роли, шлюз принимает имена длиной от 1 до 64 символов из заглавных латинских букв, цифр, точки, дефиса и подчёркивания. Некорректное имя роли приводит к HTTP 401.
 
 Микросервис может доверять этим заголовкам только при подтверждённом источнике запроса. Если клиент может вызвать сервис в обход шлюза, одних заголовков для авторизации недостаточно. Рабочие маршруты к Auth Service пока публичные. Передачу данных на защищённом маршруте проверяет [интеграционный тест](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java).
 
@@ -215,11 +216,25 @@ $tokens | Select-Object tokenType, expiresIn, refreshExpiresIn
 
 При попытке обновления от отключённого пользователя сервис закрывает сессию. При следующем входе сервис удаляет истёкшие сессии этого пользователя. Закрытие сессии останавливает дальнейший обмен и не отзывает уже выданные Access Token.
 
+### Выход из сессии
+
+Отправьте `POST /api/v1/auth/logout` с текущим Refresh Token. Access Token для выхода не требуется.
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/auth/logout `
+    -ContentType 'application/json' -Body (@{refreshToken = $tokens.refreshToken} | ConvertTo-Json)
+Remove-Variable tokens
+```
+
+Сервис проверяет подпись, назначение и срок токена, блокирует и удаляет сессию по `sid` и `sub`. Действительный Refresh Token, который клиент успел заменить при параллельном обновлении, закрывает всю эту сессию. Другие входы сохраняются. Выданные Access Token действуют до истечения их срока, поэтому после выхода удалите обе локальные копии токенов.
+
+Успешный и повторный запросы возвращают HTTP 204 без тела. Недействительный токен тоже даёт 204, не изменяя сессии. Пустое поле, строка длиннее 4096 символов или некорректный JSON дают HTTP 400.
+
 ### Защита Auth Service
 
-[SecurityConfig](auth-service/src/main/java/io/orderflow/auth/config/SecurityConfig.java) разрешает регистрацию, вход, обмен Refresh Token и GET-запросы к `/actuator/health`, Swagger UI и OpenAPI без Access Token. Остальные маршруты требуют аутентификации. Spring Security не создаёт стандартного пользователя и не сохраняет аутентификацию в HTTP-сессии.
+[SecurityConfig](auth-service/src/main/java/io/orderflow/auth/config/SecurityConfig.java) разрешает регистрацию, вход, обмен Refresh Token, выход и GET-запросы к `/actuator/health`, Swagger UI и OpenAPI без Access Token. Остальные маршруты требуют аутентификации. Spring Security не создаёт стандартного пользователя и не сохраняет аутентификацию в HTTP-сессии.
 
-Для закрытого GET-запроса без аутентификации сервис возвращает HTTP 401. Из проверки CSRF исключены только POST-запросы на `/api/v1/auth/register`, `/api/v1/auth/login` и `/api/v1/auth/refresh`. Остальные POST-запросы без CSRF-токена получают HTTP 403. Оба ответа используют формат `application/problem+json`.
+Для закрытого GET-запроса без аутентификации сервис возвращает HTTP 401. Из проверки CSRF исключены только POST-запросы на `/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/refresh` и `/api/v1/auth/logout`. Остальные POST-запросы без CSRF-токена получают HTTP 403. Оба ответа используют формат `application/problem+json`.
 
 Для работы с паролями внедряйте `PasswordEncoder`. Сервис использует `BCryptPasswordEncoder` с параметром сложности 12. Перед созданием `User` передайте пароль в `encode` и сохраните только полученный хеш. Для проверки используйте `matches(rawPassword, storedHash)`. При каждом вызове `encode` BCrypt генерирует новую соль.
 

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class LoginController {
     public static final String PATH = "/api/v1/auth/login";
     public static final String REFRESH_PATH = "/api/v1/auth/refresh";
+    public static final String LOGOUT_PATH = "/api/v1/auth/logout";
     private final LoginService loginService;
     private final RefreshSessionService sessions;
 
@@ -48,5 +49,16 @@ public class LoginController {
     @PostMapping(path = REFRESH_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<TokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(sessions.refresh(request.refreshToken()));
+    }
+
+    @Operation(summary = "Завершение сессии по Refresh Token")
+    @ApiResponse(responseCode = "204", description = "Сессия закрыта или отсутствует")
+    @ApiResponse(responseCode = "400", description = "Некорректные данные",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(ref = "#/components/schemas/ApiProblem")))
+    @PostMapping(path = LOGOUT_PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> logout(@Valid @RequestBody RefreshRequest request) {
+        sessions.logout(request.refreshToken());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 }

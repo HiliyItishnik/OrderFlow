@@ -55,7 +55,8 @@ public class GatewaySecurityConfig {
                 .securityMatcher(ServerWebExchangeMatchers.matchers(
                         ServerWebExchangeMatchers.pathMatchers(HttpMethod.GET, "/actuator/health"),
                         ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST,
-                                "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh")))
+                                "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh",
+                                "/api/v1/auth/logout")))
                 .authorizeExchange(routes -> routes.anyExchange().permitAll())
                 .build();
     }
