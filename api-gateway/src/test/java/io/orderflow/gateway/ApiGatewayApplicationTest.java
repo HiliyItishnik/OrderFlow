@@ -150,6 +150,20 @@ class ApiGatewayApplicationTest {
     }
 
     @Test
+    void routesOnlyAuthenticatedProfileReads() {
+        String path = "/api/v1/users/me";
+        client.get().uri(path).exchange().expectStatus().isUnauthorized();
+        client.get().uri(path).headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Received-Uri", path)
+                .expectHeader().valueEquals("X-Received-User-Id", TestTokens.SUBJECT);
+        client.post().uri(path).headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
+                .expectStatus().isNotFound();
+        client.get().uri(path + "/").headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
+                .expectStatus().isNotFound();
+    }
+
+    @Test
     void doesNotForwardGetToAuthService() {
         client.get().uri("/api/v1/auth/login").headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
                 .expectStatus().isNotFound();

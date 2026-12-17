@@ -1,4 +1,4 @@
-package io.orderflow.gateway.security;
+package io.orderflow.common.security;
 
 import java.time.Instant;
 import java.util.List;

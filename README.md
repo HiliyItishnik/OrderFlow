@@ -49,7 +49,7 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 
 ### Маршруты к Auth Service
 
-[Маршрут `auth-service`](api-gateway/src/main/resources/application.yaml) пересылает на `http://127.0.0.1:8081` только следующие POST-запросы. Путь, параметры запроса и JSON сохраняются. Используйте адреса без завершающего слеша.
+[Маршруты `auth-service` и `current-user`](api-gateway/src/main/resources/application.yaml) пересылают на `http://127.0.0.1:8081` четыре публичных POST-запроса и защищённый GET-запрос профиля. Путь, параметры запроса и JSON сохраняются. Используйте адреса без завершающего слеша.
 
 | Через шлюз | Назначение |
 | --- | --- |
@@ -57,6 +57,7 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 | `POST http://127.0.0.1:8080/api/v1/auth/login` | Вход |
 | `POST http://127.0.0.1:8080/api/v1/auth/refresh` | Обновление токенов |
 | `POST http://127.0.0.1:8080/api/v1/auth/logout` | Выход из сессии |
+| `GET http://127.0.0.1:8080/api/v1/users/me` | [Текущий профиль](#текущий-профиль) |
 
 Если Auth Service слушает другой порт, перед запуском шлюза задайте переменную окружения процесса, например `$env:AUTH_SERVICE_URL = 'http://127.0.0.1:18081'` в PowerShell. Укажите адрес без пути. Адрес маршрута можно менять независимо от значения `AUTH_JWT_ISSUER`.
 
@@ -68,7 +69,7 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 
 [Spring Security](api-gateway/src/main/java/io/orderflow/gateway/security/GatewaySecurityConfig.java) проверяет подпись RS256 локально с помощью открытого ключа `AUTH_JWT_ACCESS_PUBLIC_KEY`. Шлюз и Auth Service должны использовать одинаковый `AUTH_JWT_ISSUER`. Закрытые ключи доступны только Auth Service.
 
-[Валидатор](api-gateway/src/main/java/io/orderflow/gateway/security/AccessTokenValidator.java) проверяет издателя, аудиторию `orderflow-api`, назначение `access`, время выдачи, срок действия, UUID пользователя и токена, а также формат ролей. Роли из `roles` становятся полномочиями Spring Security без дополнительного префикса. Шлюз не запрашивает актуальные роли и статус пользователя в базе при каждом обращении.
+[Валидатор](shared/common-security/src/main/java/io/orderflow/common/security/AccessTokenValidator.java) проверяет издателя, аудиторию `orderflow-api`, назначение `access`, время выдачи, срок действия, UUID пользователя и токена, а также формат ролей. Роли из `roles` становятся полномочиями Spring Security без дополнительного префикса. Шлюз не запрашивает актуальные роли и статус пользователя в базе при каждом обращении.
 
 ### Доступ по ролям (RBAC)
 
@@ -107,7 +108,7 @@ $headers = @{Authorization = "Bearer $($tokens.accessToken)"}
 
 Шлюз удаляет все переданные клиентом значения этих заголовков. На публичных маршрутах регистрации, входа, обновления токенов и выхода оба заголовка отсутствуют. Чтобы однозначно разделять роли, шлюз принимает имена длиной от 1 до 64 символов из заглавных латинских букв, цифр, точки, дефиса и подчёркивания. Некорректное имя роли приводит к HTTP 401.
 
-Микросервис может доверять этим заголовкам только при подтверждённом источнике запроса. Если клиент может вызвать сервис в обход шлюза, одних заголовков для авторизации недостаточно. Рабочие маршруты к Auth Service пока публичные. Передачу данных на защищённом маршруте проверяет [интеграционный тест](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java).
+Микросервис может доверять этим заголовкам только при подтверждённом источнике запроса. Если клиент может вызвать сервис в обход шлюза, одних заголовков для авторизации недостаточно. На защищённом маршруте профиля Auth Service сам проверяет JWT. Передачу данных на этом маршруте проверяет [интеграционный тест](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java).
 
 ## Auth Service
 
@@ -216,6 +217,18 @@ $tokens | Select-Object tokenType, expiresIn, refreshExpiresIn
 
 При попытке обновления от отключённого пользователя сервис закрывает сессию. При следующем входе сервис удаляет истёкшие сессии этого пользователя. Закрытие сессии останавливает дальнейший обмен и не отзывает уже выданные Access Token.
 
+### Текущий профиль
+
+После входа запросите профиль через Gateway в PowerShell.
+
+```powershell
+Invoke-RestMethod -Uri http://127.0.0.1:8080/api/v1/users/me -Headers @{Authorization = "Bearer $($tokens.accessToken)"}
+```
+
+[GET /api/v1/users/me](auth-service/src/main/java/io/orderflow/auth/profile/ProfileController.java) доступен с `ROLE_USER` или `ROLE_ADMIN`. Gateway передаёт Bearer-токен в Auth Service, где подпись и содержимое токена проверяются повторно. UUID берётся из `sub`, клиентские заголовки не выбирают профиль.
+
+Ответ HTTP 200 содержит только `id`, `email` и массив `roles` из базы. Новые полномочия для остальных маршрутов появятся после обновления Access Token или повторного входа. Недействительный или отсутствующий Access Token даёт HTTP 401. Заблокированный или удалённый профиль даёт HTTP 403.
+
 ### Выход из сессии
 
 Отправьте `POST /api/v1/auth/logout` с текущим Refresh Token. Access Token для выхода не требуется.
@@ -300,7 +313,7 @@ var event = EventEnvelope.create("OrderCreated", 1, payload.orderId(), "request-
 
 ### Common Security
 
-[common-security](shared/common-security/pom.xml) содержит константы [заголовков пользователя](#передача-пользователя-в-микросервисы) в пакете `io.orderflow.common.security`. Версию `spring-security-core` задаёт Spring Boot BOM. Модуль не зависит от Spring MVC или WebFlux. Шлюз проверяет JWT, а правила доступа каждый сервис определяет самостоятельно.
+[common-security](shared/common-security/pom.xml) объединяет [проверку Access Token и преобразование ролей](shared/common-security/src/main/java/io/orderflow/common/security/AccessTokens.java) и константы [заголовков пользователя](#передача-пользователя-в-микросервисы) в пакете `io.orderflow.common.security`. Версию `spring-security-core` задаёт Spring Boot BOM. Модуль не зависит от Spring MVC или WebFlux. Шлюз проверяет JWT, а правила доступа каждый сервис определяет самостоятельно.
 
 Чтобы подключить библиотеку, добавьте в `dependencies` нужного сервиса:
 

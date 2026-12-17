@@ -5,8 +5,11 @@ import java.net.URI;
 import java.security.GeneralSecurityException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jose.JOSEException;
 import io.orderflow.auth.login.LoginController;
+import io.orderflow.auth.profile.ProfileController;
 import io.orderflow.auth.registration.RegistrationController;
+import io.orderflow.common.security.AccessTokens;
 import io.orderflow.common.web.ApiProblemType;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,7 +18,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,6 +32,8 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
@@ -52,6 +59,32 @@ public class SecurityConfig {
     }
 
     @Bean
+    JwtDecoder accessDecoder(SigningKeys keys, @Value("${auth.jwt.issuer}") String issuer) throws JOSEException {
+        return AccessTokens.decoder(keys.access().toRSAPublicKey(), issuer);
+    }
+
+    @Bean
+    @Order(1)
+    SecurityFilterChain profileSecurity(HttpSecurity http, ObjectMapper mapper) throws Exception {
+        AuthenticationEntryPoint unauthorized = (request, response, ex) -> {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            writeProblem(mapper, request, response, HttpStatus.UNAUTHORIZED);
+        };
+        var profile = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, ProfileController.PATH);
+        return http
+                .securityMatcher(profile)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth.anyRequest().hasAnyAuthority("ROLE_USER", "ROLE_ADMIN"))
+                .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(unauthorized)
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(AccessTokens.converter())))
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized)
+                        .accessDeniedHandler((request, response, ex) ->
+                                writeProblem(mapper, request, response, HttpStatus.FORBIDDEN)))
+                .build();
+    }
+
+    @Bean
+    @Order(2)
     SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper mapper) throws Exception {
         var paths = PathPatternRequestMatcher.withDefaults();
         var register = paths.matcher(HttpMethod.POST, RegistrationController.PATH);

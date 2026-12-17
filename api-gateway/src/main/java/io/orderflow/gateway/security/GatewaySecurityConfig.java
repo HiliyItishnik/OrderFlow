@@ -1,10 +1,10 @@
 package io.orderflow.gateway.security;
 
 import java.io.IOException;
-import java.time.Duration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.orderflow.common.security.AccessPublicKey;
+import io.orderflow.common.security.AccessTokens;
 import io.orderflow.common.web.ApiProblemType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -16,13 +16,9 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
-import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
-import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
-import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverterAdapter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
@@ -42,8 +38,7 @@ public class GatewaySecurityConfig {
             @Value("${auth.jwt.issuer}") String issuer) throws IOException {
         var decoder = NimbusReactiveJwtDecoder.withPublicKey(AccessPublicKey.read(publicKey))
                 .signatureAlgorithm(SignatureAlgorithm.RS256).build();
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                new JwtTimestampValidator(Duration.ZERO), new AccessTokenValidator(issuer)));
+        decoder.setJwtValidator(AccessTokens.validator(issuer));
         return decoder;
     }
 
@@ -64,12 +59,7 @@ public class GatewaySecurityConfig {
     @Bean
     @Order(2)
     SecurityWebFilterChain protectedRoutes(ServerHttpSecurity http, ObjectMapper mapper) {
-        var roles = new JwtGrantedAuthoritiesConverter();
-        roles.setAuthoritiesClaimName("roles");
-        roles.setAuthorityPrefix("");
-        var converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(roles);
-        var authenticationConverter = new ReactiveJwtAuthenticationConverterAdapter(converter);
+        var authenticationConverter = new ReactiveJwtAuthenticationConverterAdapter(AccessTokens.converter());
         ServerAuthenticationEntryPoint unauthorized = (exchange, ex) ->
                 writeProblem(exchange, mapper, HttpStatus.UNAUTHORIZED, "Требуется действительный Access Token.");
         return stateless(http)

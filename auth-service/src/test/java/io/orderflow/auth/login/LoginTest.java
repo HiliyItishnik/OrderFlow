@@ -19,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -123,6 +124,48 @@ class LoginTest {
         assertNotEquals(access.decode(first.path("accessToken").asText()).getId(), current.getId());
         assertNotEquals(refresh.decode(first.path("refreshToken").asText()).getId(),
                 refresh.decode(second.path("refreshToken").asText()).getId());
+    }
+
+    @Test
+    void profileUsesVerifiedSubjectAndCurrentRoles(@Autowired RoleRepository roles) {
+        String id = register(PASSWORD);
+        String access = login(email, PASSWORD).getBody().path("accessToken").asText();
+        var user = users.findWithRolesByEmail(email).orElseThrow();
+        user.assignRole(roles.findByName("ROLE_ADMIN").orElseThrow());
+        user = users.saveAndFlush(user);
+
+        var request = RequestEntity.get("/api/v1/users/me")
+                .header("Authorization", "Bearer " + access)
+                .header("X-User-Id", UUID.randomUUID().toString()).header("X-User-Roles", "ROLE_OTHER").build();
+        var response = client.exchange(request, JsonNode.class);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertTrue(response.getHeaders().getCacheControl().contains("no-store"));
+        var profile = response.getBody();
+        assertEquals(3, profile.size());
+        assertEquals(id, profile.path("id").asText());
+        assertEquals(email, profile.path("email").asText());
+        assertEquals("ROLE_ADMIN", profile.at("/roles/0").asText());
+        assertEquals("ROLE_USER", profile.at("/roles/1").asText());
+
+        user.setEnabled(false);
+        users.saveAndFlush(user);
+        assertEquals(HttpStatus.FORBIDDEN, client.exchange(request, JsonNode.class).getStatusCode());
+        users.delete(user);
+        assertEquals(HttpStatus.FORBIDDEN, client.exchange(request, JsonNode.class).getStatusCode());
+    }
+
+    @Test
+    void profileRejectsClientIdentityAndRefreshTokens() {
+        register(PASSWORD);
+        var request = RequestEntity.get("/api/v1/users/me")
+                .header("X-User-Id", UUID.randomUUID().toString()).header("X-User-Roles", "ROLE_ADMIN").build();
+        assertEquals(HttpStatus.UNAUTHORIZED, client.exchange(request, JsonNode.class).getStatusCode());
+        var token = login(email, PASSWORD).getBody().path("refreshToken").asText();
+        var invalid = RequestEntity.get("/api/v1/users/me").header("Authorization", "Bearer " + token).build();
+        var response = client.exchange(invalid, JsonNode.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertEquals("Bearer", response.getHeaders().getFirst("WWW-Authenticate"));
+        assertEquals("UNAUTHORIZED", response.getBody().path("code").asText());
     }
 
     @Test
