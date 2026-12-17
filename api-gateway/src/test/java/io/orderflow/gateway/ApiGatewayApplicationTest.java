@@ -1,5 +1,9 @@
 package io.orderflow.gateway;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
@@ -7,8 +11,12 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
+import com.nimbusds.jose.JOSEException;
+import io.orderflow.common.security.AccessPublicKey;
 import io.orderflow.common.web.CorrelationId;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -19,6 +27,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -33,11 +42,27 @@ import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ApiGatewayApplicationTest {
+    @TempDir
+    private static Path keys;
+
     @Autowired
     private WebTestClient client;
+
+    @BeforeAll
+    static void writeAccessPublicKey() throws IOException {
+        Files.writeString(keys.resolve("access-public.pem"), TestTokens.publicKeyPem());
+    }
+
+    @Test
+    void rejectsShortRsaPublicKeys() {
+        String pem = TestTokens.publicKeyPem(TestTokens.keyPair(1024).getPublic());
+        var resource = new ByteArrayResource(pem.getBytes(StandardCharsets.US_ASCII));
+        assertThrows(IllegalArgumentException.class, () -> AccessPublicKey.read(resource));
+    }
 
     @Test
     void reportsHealthWithoutExternalServices() {
@@ -242,9 +267,10 @@ class ApiGatewayApplicationTest {
                 .expectBody().jsonPath("$.code").isEqualTo("UNAUTHORIZED");
     }
 
-    static Stream<String> invalidTokens() {
+    static Stream<String> invalidTokens() throws JOSEException {
         var future = Date.from(Instant.now().plusSeconds(120));
         return Stream.of("malformed", TestTokens.wrongSignature(), TestTokens.expired(),
+                TestTokens.wrongRsaAlgorithm(), TestTokens.legacyHmac(),
                 TestTokens.withClaim("iss", "https://other.example.org"),
                 TestTokens.withClaim("aud", "auth-service"),
                 TestTokens.withClaim("token_use", "refresh"),
@@ -302,7 +328,7 @@ class ApiGatewayApplicationTest {
         DynamicPropertyRegistrar testProperties(DisposableServer downstream) {
             return registry -> {
                 registry.add("AUTH_SERVICE_URL", () -> "http://127.0.0.1:" + downstream.port());
-                registry.add("auth.jwt.access-secret", TestTokens::secret);
+                registry.add("auth.jwt.access-public-key", () -> keys.resolve("access-public.pem").toUri().toString());
                 registry.add("auth.jwt.issuer", () -> TestTokens.ISSUER);
             };
         }

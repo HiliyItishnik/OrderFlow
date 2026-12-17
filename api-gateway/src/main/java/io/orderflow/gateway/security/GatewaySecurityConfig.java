@@ -1,22 +1,23 @@
 package io.orderflow.gateway.security;
 
+import java.io.IOException;
 import java.time.Duration;
-import java.util.HexFormat;
-import javax.crypto.spec.SecretKeySpec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.orderflow.common.security.AccessPublicKey;
 import io.orderflow.common.web.ApiProblemType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
@@ -27,7 +28,6 @@ import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
-import org.springframework.util.Assert;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -38,11 +38,10 @@ public class GatewaySecurityConfig {
     private static final String[] CATALOG = {"/api/v1/products/**", "/api/v1/categories/**"};
 
     @Bean
-    ReactiveJwtDecoder accessTokenDecoder(@Value("${auth.jwt.access-secret}") String secret,
-            @Value("${auth.jwt.issuer}") String issuer) {
-        Assert.isTrue(secret.matches("[0-9a-fA-F]{64}"), "Access signing key must be 32 bytes encoded as hex");
-        var key = new SecretKeySpec(HexFormat.of().parseHex(secret), "HmacSHA256");
-        var decoder = NimbusReactiveJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+    ReactiveJwtDecoder accessTokenDecoder(@Value("${auth.jwt.access-public-key}") Resource publicKey,
+            @Value("${auth.jwt.issuer}") String issuer) throws IOException {
+        var decoder = NimbusReactiveJwtDecoder.withPublicKey(AccessPublicKey.read(publicKey))
+                .signatureAlgorithm(SignatureAlgorithm.RS256).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 new JwtTimestampValidator(Duration.ZERO), new AccessTokenValidator(issuer)));
         return decoder;

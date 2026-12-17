@@ -24,8 +24,8 @@ server:
 auth:
   jwt:
     issuer: ${AUTH_JWT_ISSUER:http://127.0.0.1:8081}
-    access-secret: ${AUTH_JWT_ACCESS_SECRET}
-    refresh-secret: ${AUTH_JWT_REFRESH_SECRET}
+    access-private-key: ${AUTH_JWT_ACCESS_PRIVATE_KEY:file:./.keys/access-private.pem}
+    refresh-private-key: ${AUTH_JWT_REFRESH_PRIVATE_KEY:file:./.keys/refresh-private.pem}
     access-ttl: ${AUTH_JWT_ACCESS_TTL:15m}
     refresh-ttl: ${AUTH_JWT_REFRESH_TTL:7d}
 

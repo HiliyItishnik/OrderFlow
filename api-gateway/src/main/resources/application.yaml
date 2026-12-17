@@ -20,7 +20,7 @@ server:
 auth:
   jwt:
     issuer: ${AUTH_JWT_ISSUER:http://127.0.0.1:8081}
-    access-secret: ${AUTH_JWT_ACCESS_SECRET}
+    access-public-key: ${AUTH_JWT_ACCESS_PUBLIC_KEY:file:./.keys/access-public.pem}
 
 management:
   endpoints:

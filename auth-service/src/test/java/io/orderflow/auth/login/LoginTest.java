@@ -1,20 +1,20 @@
 package io.orderflow.auth.login;
 
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import javax.crypto.spec.SecretKeySpec;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.jwk.RSAKey;
+import io.orderflow.auth.config.SigningKeys;
 import io.orderflow.auth.repository.RoleRepository;
 import io.orderflow.auth.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
@@ -47,10 +47,8 @@ class LoginTest {
     private TestRestTemplate client;
     @Autowired
     private UserRepository users;
-    @Value("${auth.jwt.access-secret}")
-    private String accessSecret;
-    @Value("${auth.jwt.refresh-secret}")
-    private String refreshSecret;
+    @Autowired
+    private SigningKeys keys;
 
     @AfterEach
     void cleanUp() {
@@ -58,7 +56,7 @@ class LoginTest {
     }
 
     @Test
-    void issuesSeparatelySignedTokensWithDistinctClaimsAfterRegistration() {
+    void issuesSeparatelySignedTokensWithDistinctClaimsAfterRegistration() throws JOSEException {
         String id = register(PASSWORD);
         var response = login(" " + email.toUpperCase(Locale.ROOT) + " ", PASSWORD);
         assertEquals(HttpStatus.OK, response.getStatusCode());
@@ -70,8 +68,8 @@ class LoginTest {
 
         String access = body.path("accessToken").asText();
         String refresh = body.path("refreshToken").asText();
-        JwtDecoder accessDecoder = decoder(accessSecret);
-        JwtDecoder refreshDecoder = decoder(refreshSecret);
+        JwtDecoder accessDecoder = decoder(keys.access());
+        JwtDecoder refreshDecoder = decoder(keys.refresh());
         Jwt apiToken = accessDecoder.decode(access);
         Jwt refreshToken = refreshDecoder.decode(refresh);
         assertClaims(apiToken, id, "access", "orderflow-api", Duration.ofMinutes(15));
@@ -110,7 +108,7 @@ class LoginTest {
     }
 
     @Test
-    void nextLoginUsesCurrentRolesAndFreshTokenIds(@Autowired RoleRepository roles) {
+    void nextLoginUsesCurrentRolesAndFreshTokenIds(@Autowired RoleRepository roles) throws JOSEException {
         register(PASSWORD);
         var first = login(email, PASSWORD).getBody();
         var user = users.findWithRolesByEmail(email).orElseThrow();
@@ -118,8 +116,8 @@ class LoginTest {
         users.saveAndFlush(user);
 
         var second = login(email, PASSWORD).getBody();
-        var access = decoder(accessSecret);
-        var refresh = decoder(refreshSecret);
+        var access = decoder(keys.access());
+        var refresh = decoder(keys.refresh());
         Jwt current = access.decode(second.path("accessToken").asText());
         assertEquals(List.of("ROLE_ADMIN", "ROLE_USER"), current.getClaimAsStringList("roles"));
         assertNotEquals(access.decode(first.path("accessToken").asText()).getId(), current.getId());
@@ -151,12 +149,10 @@ class LoginTest {
     void rejectsUnsafeSigningConfiguration() {
         var accessTtl = Duration.ofMinutes(15);
         var refreshTtl = Duration.ofDays(7);
-        assertThrows(IllegalArgumentException.class, () -> new JwtTokenService("issuer",
-                accessSecret, accessSecret.toUpperCase(Locale.ROOT), accessTtl, refreshTtl));
-        assertThrows(IllegalArgumentException.class, () -> new JwtTokenService("issuer",
-                "abcd", refreshSecret, accessTtl, refreshTtl));
-        assertThrows(IllegalArgumentException.class, () -> new JwtTokenService("issuer",
-                accessSecret, refreshSecret, refreshTtl, accessTtl));
+        assertThrows(IllegalArgumentException.class, () -> new SigningKeys(keys.access(), keys.access()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new SigningKeys(keys.access().toPublicJWK(), keys.refresh()));
+        assertThrows(IllegalArgumentException.class, () -> new JwtTokenService("issuer", keys, refreshTtl, accessTtl));
     }
 
     private String register(String password) {
@@ -180,13 +176,12 @@ class LoginTest {
         return body;
     }
 
-    private static JwtDecoder decoder(String secret) {
-        return NimbusJwtDecoder.withSecretKey(new SecretKeySpec(HexFormat.of().parseHex(secret), "HmacSHA256"))
-                .build();
+    private static JwtDecoder decoder(RSAKey key) throws JOSEException {
+        return NimbusJwtDecoder.withPublicKey(key.toRSAPublicKey()).build();
     }
 
     private static void assertClaims(Jwt token, String id, String use, String audience, Duration ttl) {
-        assertEquals("HS256", token.getHeaders().get("alg"));
+        assertEquals("RS256", token.getHeaders().get("alg"));
         assertEquals("https://auth.example.test", token.getIssuer().toString());
         assertEquals(id, token.getSubject());
         assertEquals(List.of(audience), token.getAudience());

@@ -2,7 +2,9 @@
 
 OrderFlow — серверная часть интернет-магазина на Java. Проект охватывает весь путь заказа от корзины до доставки. Главная задача — согласовать работу склада и платёжного сервиса, когда покупатели одновременно оформляют заказы или связь с провайдером оплаты прерывается.
 
-**Этап 5.** [API Gateway](#api-gateway) проверяет [JWT Access Token](#проверка-access-token) и направляет запросы [регистрации](#регистрация-пользователей), [входа](#вход-и-выдача-jwt) и [обновления токенов](#обновление-токенов) в Auth Service.
+[План разработки](docs/roadmap.md) включает 200 пунктов и 24 обязательных сценария проверки. Номера этапов в ранних коммитах могут отличаться от исходного плана.
+
+[API Gateway](#api-gateway) проверяет [JWT Access Token](#проверка-access-token) и направляет запросы [регистрации](#регистрация-пользователей), [входа](#вход-и-выдача-jwt) и [обновления токенов](#обновление-токенов) в Auth Service.
 
 ## Проверка сборки
 
@@ -19,13 +21,13 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## API Gateway
 
-[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска нужны JDK 21 и ключ `AUTH_JWT_ACCESS_SECRET` из [локального файла `.env`](#переменные-окружения). Для регистрации, входа и обновления токенов запустите также [Auth Service](#auth-service) в отдельном терминале.
+[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска нужны JDK 21 и [открытый ключ Access Token](#ключи-jwt). Для регистрации, входа и обновления токенов запустите также [Auth Service](#auth-service) в отдельном терминале.
 
 Соберите шлюз из корня проекта в PowerShell командой `.\mvnw.cmd -pl api-gateway -am clean verify`. В Linux, macOS или Git Bash используйте `./mvnw -pl api-gateway -am clean verify`. Тесты генерируют временный ключ. Для запуска JAR передайте шлюзу только ключ Access Token и при необходимости адрес издателя. Пример PowerShell для `.env` в формате `KEY=value` без кавычек:
 
 ```powershell
 Get-Content .env | ForEach-Object {
-    if ($_ -match '^(AUTH_JWT_ACCESS_SECRET|AUTH_JWT_ISSUER)=(.+)$') {
+    if ($_ -match '^(AUTH_JWT_ACCESS_PUBLIC_KEY|AUTH_JWT_ISSUER)=(.+)$') {
         Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
     }
 }
@@ -63,7 +65,7 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 
 Без Access Token доступны только `GET /actuator/health` и три POST-маршрута из таблицы. На этих маршрутах шлюз игнорирует Bearer-токен, поэтому истёкший Access Token не мешает обновлению. На остальных маршрутах передавайте заголовок `Authorization: Bearer <accessToken>`.
 
-[Spring Security](api-gateway/src/main/java/io/orderflow/gateway/security/GatewaySecurityConfig.java) проверяет подпись HS256 локально. Шлюз и Auth Service должны использовать одинаковые `AUTH_JWT_ACCESS_SECRET` и `AUTH_JWT_ISSUER`. Ключ Refresh Token и пароли базы данных шлюзу не нужны.
+[Spring Security](api-gateway/src/main/java/io/orderflow/gateway/security/GatewaySecurityConfig.java) проверяет подпись RS256 локально с помощью открытого ключа `AUTH_JWT_ACCESS_PUBLIC_KEY`. Шлюз и Auth Service должны использовать одинаковый `AUTH_JWT_ISSUER`. Закрытые ключи доступны только Auth Service.
 
 [Валидатор](api-gateway/src/main/java/io/orderflow/gateway/security/AccessTokenValidator.java) проверяет издателя, аудиторию `orderflow-api`, назначение `access`, время выдачи, срок действия, UUID пользователя и токена, а также формат ролей. Роли из `roles` становятся полномочиями Spring Security без дополнительного префикса. Шлюз не запрашивает актуальные роли и статус пользователя в базе при каждом обращении.
 
@@ -122,7 +124,7 @@ docker compose up -d --wait postgres
 java -jar auth-service/target/auth-service-0.1.0-SNAPSHOT.jar "--spring.config.additional-location=file:./.env[.properties]"
 ```
 
-Сервис подключается к `auth_db` от имени `auth_user`. Если запускаете приложение из IDE, задайте `AUTH_DB_PASSWORD`, `AUTH_JWT_ACCESS_SECRET` и `AUTH_JWT_REFRESH_SECRET` из `.env` в окружении процесса. По умолчанию используются `POSTGRES_HOST=127.0.0.1` и `POSTGRES_PORT=15432`.
+Сервис подключается к `auth_db` от имени `auth_user`. Если запускаете приложение из IDE, задайте `AUTH_DB_PASSWORD`, `AUTH_JWT_ACCESS_PRIVATE_KEY` и `AUTH_JWT_REFRESH_PRIVATE_KEY` из `.env` в окружении процесса. По умолчанию используются `POSTGRES_HOST=127.0.0.1` и `POSTGRES_PORT=15432`.
 
 При старте Liquibase читает [список миграций](auth-service/src/main/resources/db/changelog/db.changelog-master.yaml) и создаёт схему `auth` с четырьмя таблицами. Hibernate проверяет соответствие таблиц сущностям при запуске.
 
@@ -428,13 +430,29 @@ docker info
 docker compose version
 ```
 
+### Ключи JWT
+
+Перед первым запуском приложений выполните из корня проекта
+
+```sh
+java infrastructure/GenerateJwtKeys.java
+```
+
+[Генератор](infrastructure/GenerateJwtKeys.java) создаёт каталог `.keys` с двумя разными ключами RSA 3072 бит и открытым ключом проверки Access Token. Если каталог существует, генератор завершится без перезаписи. Git игнорирует каталог и файлы PEM. В тестах ключи создаются временно.
+
+| Переменная | Значение по умолчанию | Кто читает |
+| --- | --- | --- |
+| `AUTH_JWT_ACCESS_PRIVATE_KEY` | `file:./.keys/access-private.pem` | Auth Service |
+| `AUTH_JWT_REFRESH_PRIVATE_KEY` | `file:./.keys/refresh-private.pem` | Auth Service |
+| `AUTH_JWT_ACCESS_PUBLIC_KEY` | `file:./.keys/access-public.pem` | API Gateway и сервисы, проверяющие Access Token |
+
+Укажите абсолютные URI `file:`, если рабочий каталог отличается от корня проекта. Поддерживаются закрытые ключи PKCS#8 и открытые X.509 в PEM, минимум 2048 бит. Вне локальной разработки храните закрытые ключи в хранилище секретов с доступом только для Auth Service. После перехода с HS256 старые переменные `AUTH_JWT_ACCESS_SECRET` и `AUTH_JWT_REFRESH_SECRET` больше не используются. Выполните вход заново.
+
 ### Переменные окружения
 
 Если `.env` уже существует, сохраните текущие пароли и добавьте только недостающие переменные из [`.env.example`](.env.example). Для первого запуска выберите один из двух способов.
 
-Для подписи JWT алгоритмом HS256 нужны два разных случайных ключа по 32 байта в шестнадцатеричном формате (64 символа). Заполните `AUTH_JWT_ACCESS_SECRET` и `AUTH_JWT_REFRESH_SECRET` независимо друг от друга. Чтобы получить один ключ, выполните `openssl rand -hex 32`. Храните ключи вне Git. При замене ключа старые подписи не пройдут проверку с новым ключом.
-
-**Автоматически в PowerShell 7.2 и новее.** Блок создаёт `.env` с девятью случайными паролями и двумя ключами JWT и сохраняет порты из шаблона. Команда `New-Item` без `-Force` не перезаписывает существующий файл.
+**Автоматически в PowerShell 7.2 и новее.** Блок создаёт `.env` с девятью случайными паролями, путями к [ключам JWT](#ключи-jwt) и портами из шаблона. Команда `New-Item` без `-Force` не перезаписывает существующий файл.
 
 ```powershell
 $lines = Get-Content .env.example | ForEach-Object {

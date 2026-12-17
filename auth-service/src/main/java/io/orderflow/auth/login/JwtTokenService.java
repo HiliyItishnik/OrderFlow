@@ -3,18 +3,20 @@ package io.orderflow.auth.login;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import javax.crypto.spec.SecretKeySpec;
 
-import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import io.orderflow.auth.config.SigningKeys;
 import io.orderflow.auth.entity.RefreshSession;
 import io.orderflow.auth.entity.Role;
 import io.orderflow.auth.entity.User;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -29,7 +31,7 @@ import org.springframework.util.Assert;
 
 @Service
 class JwtTokenService {
-    private static final JwsHeader HEADER = JwsHeader.with(MacAlgorithm.HS256).type("JWT").build();
+    private static final JwsHeader HEADER = JwsHeader.with(SignatureAlgorithm.RS256).type("JWT").build();
     private final String issuer;
     private final JwtEncoder accessEncoder;
     private final JwtEncoder refreshEncoder;
@@ -37,20 +39,17 @@ class JwtTokenService {
     private final Duration accessTtl;
     private final Duration refreshTtl;
 
-    JwtTokenService(@Value("${auth.jwt.issuer}") String issuer,
-            @Value("${auth.jwt.access-secret}") String accessSecret,
-            @Value("${auth.jwt.refresh-secret}") String refreshSecret,
+    JwtTokenService(@Value("${auth.jwt.issuer}") String issuer, SigningKeys keys,
             @Value("${auth.jwt.access-ttl}") Duration accessTtl,
-            @Value("${auth.jwt.refresh-ttl}") Duration refreshTtl) {
+            @Value("${auth.jwt.refresh-ttl}") Duration refreshTtl) throws JOSEException {
         Assert.hasText(issuer, "JWT issuer is required");
-        Assert.isTrue(!accessSecret.equalsIgnoreCase(refreshSecret), "JWT signing keys must differ");
         Assert.isTrue(accessTtl.toSeconds() > 0 && accessTtl.toSeconds() < refreshTtl.toSeconds(),
                 "JWT lifetimes must satisfy 0 < access TTL < refresh TTL in seconds");
         this.issuer = issuer;
-        this.accessEncoder = encoder(accessSecret);
-        this.refreshEncoder = encoder(refreshSecret);
-        var key = new SecretKeySpec(HexFormat.of().parseHex(refreshSecret), "HmacSHA256");
-        var decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        this.accessEncoder = encoder(keys.access());
+        this.refreshEncoder = encoder(keys.refresh());
+        var decoder = NimbusJwtDecoder.withPublicKey(keys.refresh().toRSAPublicKey())
+                .signatureAlgorithm(SignatureAlgorithm.RS256).build();
         decoder.setJwtValidator(new JwtTimestampValidator(Duration.ZERO));
         this.refreshDecoder = decoder;
         this.accessTtl = accessTtl;
@@ -109,9 +108,8 @@ class JwtTokenService {
                 .claim("token_use", use);
     }
 
-    private static JwtEncoder encoder(String secret) {
-        Assert.isTrue(secret.matches("[0-9a-fA-F]{64}"), "Each JWT signing key must be 32 bytes encoded as hex");
-        return new NimbusJwtEncoder(new ImmutableSecret<>(HexFormat.of().parseHex(secret)));
+    private static JwtEncoder encoder(RSAKey key) {
+        return new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(key)));
     }
 
     private static String sign(JwtEncoder encoder, JwtClaimsSet claims) {

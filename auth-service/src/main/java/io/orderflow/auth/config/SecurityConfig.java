@@ -2,6 +2,7 @@ package io.orderflow.auth.config;
 
 import java.io.IOException;
 import java.net.URI;
+import java.security.GeneralSecurityException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.orderflow.auth.login.LoginController;
@@ -10,8 +11,11 @@ import io.orderflow.common.web.ApiProblemType;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -28,6 +32,13 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
+    @Bean
+    @Profile("!test")
+    SigningKeys signingKeys(@Value("${auth.jwt.access-private-key}") Resource access,
+            @Value("${auth.jwt.refresh-private-key}") Resource refresh) throws IOException, GeneralSecurityException {
+        return new SigningKeys(SigningKeys.read(access), SigningKeys.read(refresh));
+    }
+
     @Bean
     BCryptPasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(12);

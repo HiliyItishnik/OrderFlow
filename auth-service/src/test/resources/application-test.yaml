@@ -9,7 +9,5 @@ spring:
 auth:
   jwt:
     issuer: https://auth.example.test
-    access-secret: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    refresh-secret: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
     access-ttl: 15m
     refresh-ttl: 7d

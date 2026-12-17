@@ -26,6 +26,8 @@ dependency-reduced-pom.xml
 out/
 
 # Local environment files
+.keys/
+*.pem
 .env
 .env.*
 !.env.example

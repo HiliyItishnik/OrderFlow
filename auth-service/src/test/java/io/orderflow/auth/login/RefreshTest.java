@@ -2,7 +2,6 @@ package io.orderflow.auth.login;
 
 import java.time.Instant;
 import java.util.Date;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -12,16 +11,17 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.nimbusds.jose.crypto.MACSigner;
-import com.nimbusds.jose.crypto.MACVerifier;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import io.orderflow.auth.config.SigningKeys;
 import io.orderflow.auth.repository.RoleRepository;
 import io.orderflow.auth.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
@@ -46,10 +46,8 @@ class RefreshTest {
     private TestRestTemplate client;
     @Autowired
     private UserRepository users;
-    @Value("${auth.jwt.access-secret}")
-    private String accessSecret;
-    @Value("${auth.jwt.refresh-secret}")
-    private String refreshSecret;
+    @Autowired
+    private SigningKeys keys;
 
     @AfterEach
     void cleanUp() {
@@ -64,12 +62,12 @@ class RefreshTest {
         users.saveAndFlush(user);
 
         JsonNode rotated = success(refresh(original.path("refreshToken").asText()));
-        var previous = verified(original, "refreshToken", refreshSecret);
-        var current = verified(rotated, "refreshToken", refreshSecret);
-        var access = verified(rotated, "accessToken", accessSecret);
+        var previous = verified(original, "refreshToken", keys.refresh());
+        var current = verified(rotated, "refreshToken", keys.refresh());
+        var access = verified(rotated, "accessToken", keys.access());
         assertEquals(user.getId().toString(), access.getSubject());
         assertEquals(List.of("ROLE_ADMIN", "ROLE_USER"), access.getStringListClaim("roles"));
-        assertNotEquals(verified(original, "accessToken", accessSecret).getJWTID(), access.getJWTID());
+        assertNotEquals(verified(original, "accessToken", keys.access()).getJWTID(), access.getJWTID());
         assertNotEquals(previous.getJWTID(), current.getJWTID());
         assertEquals(previous.getStringClaim("sid"), current.getStringClaim("sid"));
         assertEquals("refresh", current.getStringClaim("token_use"));
@@ -114,7 +112,7 @@ class RefreshTest {
         var claims = jwt.getJWTClaimsSet();
         assertRejected(refresh(pair.path("accessToken").asText()));
         assertRejected(refresh("invalid"));
-        assertRejected(refresh(signed(jwt, claims, accessSecret)));
+        assertRejected(refresh(signed(jwt, claims, keys.access())));
         for (var invalid : List.of(
                 new JWTClaimsSet.Builder(claims).claim("token_use", "access"),
                 new JWTClaimsSet.Builder(claims).issuer("https://other.example.org"),
@@ -122,7 +120,7 @@ class RefreshTest {
                 new JWTClaimsSet.Builder(claims).expirationTime(Date.from(Instant.now().minusSeconds(1))),
                 new JWTClaimsSet.Builder(claims).subject(UUID.randomUUID().toString()),
                 new JWTClaimsSet.Builder(claims).claim("sid", null))) {
-            assertRejected(refresh(signed(jwt, invalid.build(), refreshSecret)));
+            assertRejected(refresh(signed(jwt, invalid.build(), keys.refresh())));
         }
         success(refresh(token));
     }
@@ -189,15 +187,15 @@ class RefreshTest {
         assertFalse(body.has("refreshToken"));
     }
 
-    private static JWTClaimsSet verified(JsonNode pair, String field, String secret) throws Exception {
+    private static JWTClaimsSet verified(JsonNode pair, String field, RSAKey key) throws Exception {
         var jwt = SignedJWT.parse(pair.path(field).asText());
-        assertTrue(jwt.verify(new MACVerifier(HexFormat.of().parseHex(secret))));
+        assertTrue(jwt.verify(new RSASSAVerifier(key.toRSAPublicKey())));
         return jwt.getJWTClaimsSet();
     }
 
-    private static String signed(SignedJWT source, JWTClaimsSet claims, String secret) throws Exception {
+    private static String signed(SignedJWT source, JWTClaimsSet claims, RSAKey key) throws Exception {
         var jwt = new SignedJWT(source.getHeader(), claims);
-        jwt.sign(new MACSigner(HexFormat.of().parseHex(secret)));
+        jwt.sign(new RSASSASigner(key));
         return jwt.serialize();
     }
 }
