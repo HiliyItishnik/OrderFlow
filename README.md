@@ -99,7 +99,9 @@ $headers = @{Authorization = "Bearer $($tokens.accessToken)"}
 
 ### Передача пользователя в микросервисы
 
-На защищённых маршрутах [фильтр шлюза](api-gateway/src/main/java/io/orderflow/gateway/security/UserHeadersFilter.java) формирует два заголовка исходящего запроса из проверенного Access Token. Имена определены в [UserHeaders](shared/common-security/src/main/java/io/orderflow/common/security/UserHeaders.java) модуля `common-security`.
+На защищённых маршрутах [фильтр шлюза](api-gateway/src/main/java/io/orderflow/gateway/security/UserHeadersFilter.java) заменяет входящий `Authorization` одним заголовком `Bearer` с проверенным Access Token. На публичных маршрутах шлюз удаляет `Authorization`, поэтому просроченный токен не попадает в Auth Service. Принимающий сервис проверяет JWT повторно через [AccessTokens.decoder](shared/common-security/src/main/java/io/orderflow/common/security/AccessTokens.java), используя открытый ключ и ожидаемого издателя.
+
+Шлюз также формирует два заголовка с данными пользователя. Имена определены в [UserHeaders](shared/common-security/src/main/java/io/orderflow/common/security/UserHeaders.java) модуля `common-security`.
 
 | Заголовок | Источник и формат | Пример |
 | --- | --- | --- |

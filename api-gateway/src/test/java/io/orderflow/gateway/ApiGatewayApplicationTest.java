@@ -156,6 +156,7 @@ class ApiGatewayApplicationTest {
         client.get().uri(path).headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
                 .expectStatus().isOk()
                 .expectHeader().valueEquals("X-Received-Uri", path)
+                .expectHeader().valueEquals("X-Authorization-Count", "1")
                 .expectHeader().valueEquals("X-Received-User-Id", TestTokens.SUBJECT);
         client.post().uri(path).headers(h -> h.setBearerAuth(TestTokens.access())).exchange()
                 .expectStatus().isNotFound();
@@ -206,9 +207,10 @@ class ApiGatewayApplicationTest {
     void doesNotAllowConnectionOptionsToRemoveVerifiedIdentity() {
         client.get().uri("/test/identity")
                 .headers(h -> h.setBearerAuth(TestTokens.access()))
-                .header(HttpHeaders.CONNECTION, "keep-alive, X-User-Id, x-user-roles")
+                .header(HttpHeaders.CONNECTION, "keep-alive, X-User-Id, x-user-roles, Authorization")
                 .exchange()
                 .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Authorization-Count", "1")
                 .expectHeader().valueEquals("X-Received-User-Id", TestTokens.SUBJECT)
                 .expectHeader().valueEquals("X-Received-User-Roles", "ROLE_USER");
     }
@@ -235,6 +237,7 @@ class ApiGatewayApplicationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{}").exchange()
                 .expectStatus().is2xxSuccessful()
+                .expectHeader().valueEquals("X-Authorization-Count", "0")
                 .expectHeader().doesNotExist("X-Received-User-Id")
                 .expectHeader().doesNotExist("X-Received-User-Roles");
     }
@@ -325,6 +328,8 @@ class ApiGatewayApplicationTest {
             return HttpServer.create().host("127.0.0.1").port(0)
                     .handle((request, response) -> {
                         var headers = request.requestHeaders();
+                        int authCount = headers.getAll(HttpHeaders.AUTHORIZATION).size();
+                        response.header("X-Authorization-Count", String.valueOf(authCount));
                         headers.getAll("X-User-Id").forEach(id -> response.addHeader("X-Received-User-Id", id));
                         headers.getAll("X-User-Roles").forEach(roles ->
                                 response.addHeader("X-Received-User-Roles", roles));

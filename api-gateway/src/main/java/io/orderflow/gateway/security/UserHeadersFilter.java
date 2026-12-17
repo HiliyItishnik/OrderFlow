@@ -36,8 +36,10 @@ final class UserHeadersFilter implements GlobalFilter, Ordered {
         return exchange.mutate().request(request -> request.headers(headers -> {
             headers.remove(UserHeaders.USER_ID);
             headers.remove(UserHeaders.USER_ROLES);
+            headers.remove(HttpHeaders.AUTHORIZATION);
             if (jwt != null) {
                 protectFromConnectionOptions(headers);
+                headers.setBearerAuth(jwt.getTokenValue());
                 headers.set(UserHeaders.USER_ID, jwt.getSubject());
                 String roles = jwt.getClaimAsStringList("roles").stream().distinct().collect(Collectors.joining(","));
                 if (!roles.isEmpty()) {
@@ -50,7 +52,8 @@ final class UserHeadersFilter implements GlobalFilter, Ordered {
     private static void protectFromConnectionOptions(HttpHeaders headers) {
         // Gateway removes headers named in Connection just before proxying.
         var options = new ArrayList<>(headers.getConnection());
-        if (options.removeIf(name -> UserHeaders.USER_ID.equalsIgnoreCase(name)
+        if (options.removeIf(name -> HttpHeaders.AUTHORIZATION.equalsIgnoreCase(name)
+                || UserHeaders.USER_ID.equalsIgnoreCase(name)
                 || UserHeaders.USER_ROLES.equalsIgnoreCase(name))) {
             if (options.isEmpty()) {
                 headers.remove(HttpHeaders.CONNECTION);
