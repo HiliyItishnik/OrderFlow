@@ -63,6 +63,12 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 
 Проверка `/actuator/health` на порту 8080 показывает состояние самого шлюза. Для проверки Auth Service используйте его порт. [Интеграционные тесты](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java) проверяют рабочий маршрут с временным HTTP-сервисом.
 
+### CORS для браузера
+
+[Настройки CORS](api-gateway/src/main/java/io/orderflow/gateway/GatewayCorsConfig.java) действуют на `/api/v1/**`. По умолчанию разрешены `http://localhost:3000` и `http://127.0.0.1:3000`. Для другого клиента задайте переменную окружения процесса Gateway, например `GATEWAY_CORS_ORIGINS=https://shop.example.org,https://admin.example.org`. Указывайте точные адреса со схемой и при необходимости портом, без пути и масок.
+
+Шлюз обрабатывает предварительные запросы `OPTIONS` до проверки JWT. Браузер может кешировать разрешение 600 секунд. Для запросов к защищённому API нужен Bearer-токен. Разрешены методы GET, HEAD, POST, PUT, PATCH и DELETE. Клиенту доступны заголовки ответа `Correlation-ID`, `Location`, `ETag`, `Retry-After` и `WWW-Authenticate`. Передача cookie в кросс-доменных запросах отключена.
+
 ### Проверка Access Token
 
 Без Access Token доступны только `GET /actuator/health` и четыре POST-маршрута из таблицы. На этих маршрутах шлюз игнорирует Bearer-токен, поэтому истёкший Access Token не мешает обновлению. На остальных маршрутах передавайте заголовок `Authorization: Bearer <accessToken>`.

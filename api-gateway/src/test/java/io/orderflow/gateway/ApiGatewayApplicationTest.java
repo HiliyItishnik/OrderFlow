@@ -58,6 +58,51 @@ class ApiGatewayApplicationTest {
     }
 
     @Test
+    void allowsCorsPreflightBeforeAuthentication() {
+        client.options().uri("/api/v1/users/me")
+                .header(HttpHeaders.ORIGIN, "http://localhost:3000")
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Authorization, Correlation-ID")
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:3000")
+                .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_MAX_AGE, "600")
+                .expectHeader().exists(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS)
+                .expectHeader().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS)
+                .expectHeader().doesNotExist("X-Received-Uri");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "https://untrusted.example, GET, Authorization",
+        "http://localhost:3000, GET, X-User-Roles",
+        "http://localhost:3000, TRACE, Authorization"
+    })
+    void rejectsUndeclaredCorsRequests(String origin, String method, String header) {
+        client.options().uri("/api/v1/users/me")
+                .header(HttpHeaders.ORIGIN, origin)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, method)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, header)
+                .exchange().expectStatus().isForbidden()
+                .expectHeader().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)
+                .expectHeader().doesNotExist("X-Received-Uri");
+    }
+
+    @Test
+    void allowedOriginStillRequiresAuthenticationAndCanReadErrorHeaders() {
+        client.get().uri("/api/v1/users/me").header(HttpHeaders.ORIGIN, "http://localhost:3000")
+                .exchange().expectStatus().isUnauthorized()
+                .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:3000")
+                .expectHeader().valueMatches(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, ".*Correlation-ID.*")
+                .expectHeader().exists(CorrelationId.HEADER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"*", "https://*.example.com", "https://example.com/path", "http://user@example.com"})
+    void rejectsAmbiguousCorsConfiguration(String origin) {
+        assertThrows(IllegalArgumentException.class, () -> new GatewayCorsConfig().apiCors(List.of(origin)));
+    }
+
+    @Test
     void rejectsShortRsaPublicKeys() {
         String pem = TestTokens.publicKeyPem(TestTokens.keyPair(1024).getPublic());
         var resource = new ByteArrayResource(pem.getBytes(StandardCharsets.US_ASCII));

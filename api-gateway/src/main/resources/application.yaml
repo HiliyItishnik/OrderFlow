@@ -22,6 +22,10 @@ server:
   address: 127.0.0.1
   port: 8080
 
+gateway:
+  cors:
+    origins: ${GATEWAY_CORS_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
+
 auth:
   jwt:
     issuer: ${AUTH_JWT_ISSUER:http://127.0.0.1:8081}
