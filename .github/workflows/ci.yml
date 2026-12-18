@@ -20,6 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
+      redis:
+        image: redis:8.2-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
       postgres:
         image: postgres:17-alpine
         env:
@@ -46,5 +53,6 @@ jobs:
 
       - name: Verify all Maven modules
         env:
+          REDIS_TEST_PORT: ${{ job.services.redis.ports[6379] }}
           AUTH_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/auth_db
         run: ./mvnw --batch-mode --no-transfer-progress clean verify

@@ -21,13 +21,13 @@ OrderFlow — серверная часть интернет-магазина н
 
 ## API Gateway
 
-[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска нужны JDK 21 и [открытый ключ Access Token](#ключи-jwt). Для регистрации, входа, обновления токенов и выхода запустите также [Auth Service](#auth-service) в отдельном терминале.
+[API Gateway](api-gateway/src/main/java/io/orderflow/gateway/ApiGatewayApplication.java) использует Spring Cloud Gateway, WebFlux и Reactor Netty. Для запуска нужны JDK 21, [открытый ключ Access Token](#ключи-jwt) и Redis. После настройки [переменных окружения](#переменные-окружения) выполните `docker compose up -d --wait redis`. Для регистрации, входа, обновления токенов и выхода запустите также [Auth Service](#auth-service) в отдельном терминале.
 
-Соберите шлюз из корня проекта в PowerShell командой `.\mvnw.cmd -pl api-gateway -am clean verify`. В Linux, macOS или Git Bash используйте `./mvnw -pl api-gateway -am clean verify`. Тесты генерируют временный ключ. Для запуска JAR передайте шлюзу только ключ Access Token и при необходимости адрес издателя. Пример PowerShell для `.env` в формате `KEY=value` без кавычек:
+Соберите шлюз из корня проекта в PowerShell командой `.\mvnw.cmd -pl api-gateway -am clean verify`. В Linux, macOS или Git Bash используйте `./mvnw -pl api-gateway -am clean verify`. Тесты генерируют временный ключ. Передайте шлюзу параметры JWT и Redis из `.env` в формате `KEY=value` без кавычек.
 
 ```powershell
 Get-Content .env | ForEach-Object {
-    if ($_ -match '^(AUTH_JWT_ACCESS_PUBLIC_KEY|AUTH_JWT_ISSUER)=(.+)$') {
+    if ($_ -match '^(AUTH_JWT_ACCESS_PUBLIC_KEY|AUTH_JWT_ISSUER|REDIS_HOST|REDIS_PORT|REDIS_PASSWORD)=(.+)$') {
         Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
     }
 }
@@ -62,6 +62,12 @@ curl -i -H "Correlation-ID: gateway-041" http://127.0.0.1:8080/actuator/health
 Если Auth Service слушает другой порт, перед запуском шлюза задайте переменную окружения процесса, например `$env:AUTH_SERVICE_URL = 'http://127.0.0.1:18081'` в PowerShell. Укажите адрес без пути. Адрес маршрута можно менять независимо от значения `AUTH_JWT_ISSUER`.
 
 Проверка `/actuator/health` на порту 8080 показывает состояние самого шлюза. Для проверки Auth Service используйте его порт. [Интеграционные тесты](api-gateway/src/test/java/io/orderflow/gateway/ApiGatewayApplicationTest.java) проверяют рабочий маршрут с временным HTTP-сервисом.
+
+### Ограничение запросов через Redis
+
+Шлюз учитывает только запросы, которые прошли проверку доступа и попали на маршрут к микросервису. Публичные запросы Auth Service используют общий лимит на IP соединения (`GATEWAY_PUBLIC_LIMIT`, 30 запросов в минуту). У защищённых запросов лимит на UUID из проверенного JWT (`GATEWAY_USER_LIMIT`, 120 в минуту). Оба лимита должны быть положительными. Заголовки `Forwarded`, `X-Forwarded-For` и `X-User-Id` не выбирают счётчик. За обратным прокси публичные запросы разделят лимит его IP.
+
+Первый запрос открывает фиксированное окно на 60 секунд. [Атомарный скрипт Redis](api-gateway/src/main/java/io/orderflow/gateway/RedisRequestQuota.java) разделяет счётчики между экземплярами шлюза с одинаковым префиксом `GATEWAY_QUOTA_NAMESPACE`. Отказы не продлевают окно. При превышении лимита клиент получает HTTP 429 с `Retry-After` в секундах. Когда проверка Redis недоступна, шлюз возвращает HTTP 503. В обоих случаях запрос не пересылается.
 
 ### CORS для браузера
 
@@ -259,8 +265,11 @@ Remove-Variable tokens
 
 ```powershell
 $env:AUTH_TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:25432/auth_db'
+$env:REDIS_TEST_PORT = '26379'
 ./infrastructure/tests/auth-flow.ps1
 ```
+
+Укажите порт отдельного тестового Redis в `REDIS_TEST_PORT` и при необходимости пароль в `REDIS_TEST_PASSWORD`. При наличии порта Maven запускает конкурентный тест лимитера. В GitHub Actions Redis запускается автоматически.
 
 ### Защита Auth Service
 

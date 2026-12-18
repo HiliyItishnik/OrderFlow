@@ -2,10 +2,9 @@ package io.orderflow.gateway.security;
 
 import java.io.IOException;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.orderflow.common.security.AccessPublicKey;
 import io.orderflow.common.security.AccessTokens;
-import io.orderflow.common.web.ApiProblemType;
+import io.orderflow.gateway.GatewayProblems;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,7 +13,6 @@ import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
@@ -24,8 +22,6 @@ import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
-import org.springframework.web.server.ServerWebExchange;
-import reactor.core.publisher.Mono;
 
 @Configuration(proxyBeanMethods = false)
 public class GatewaySecurityConfig {
@@ -58,10 +54,12 @@ public class GatewaySecurityConfig {
 
     @Bean
     @Order(2)
-    SecurityWebFilterChain protectedRoutes(ServerHttpSecurity http, ObjectMapper mapper) {
+    SecurityWebFilterChain protectedRoutes(ServerHttpSecurity http, GatewayProblems problems) {
         var authenticationConverter = new ReactiveJwtAuthenticationConverterAdapter(AccessTokens.converter());
-        ServerAuthenticationEntryPoint unauthorized = (exchange, ex) ->
-                writeProblem(exchange, mapper, HttpStatus.UNAUTHORIZED, "Требуется действительный Access Token.");
+        ServerAuthenticationEntryPoint unauthorized = (exchange, ex) -> {
+            exchange.getResponse().getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            return problems.write(exchange, HttpStatus.UNAUTHORIZED, "Требуется действительный Access Token.");
+        };
         return stateless(http)
                 .authorizeExchange(routes -> routes
                         .pathMatchers("/actuator/**", "/api/v1/admin/**").hasAuthority(ADMIN)
@@ -70,7 +68,7 @@ public class GatewaySecurityConfig {
                         .pathMatchers(CATALOG).hasAuthority(ADMIN)
                         .anyExchange().hasAnyAuthority(USER, ADMIN))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized)
-                        .accessDeniedHandler((exchange, ex) -> writeProblem(exchange, mapper,
+                        .accessDeniedHandler((exchange, ex) -> problems.write(exchange,
                                 HttpStatus.FORBIDDEN, "Недостаточно прав для доступа к ресурсу.")))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(unauthorized)
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(authenticationConverter)))
@@ -82,19 +80,5 @@ public class GatewaySecurityConfig {
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .requestCache(ServerHttpSecurity.RequestCacheSpec::disable);
-    }
-
-    private static Mono<Void> writeProblem(ServerWebExchange exchange, ObjectMapper mapper,
-            HttpStatus status, String detail) {
-        var response = exchange.getResponse();
-        response.setStatusCode(status);
-        if (status == HttpStatus.UNAUTHORIZED) {
-            response.getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-        }
-        response.getHeaders().setContentType(MediaType.APPLICATION_PROBLEM_JSON);
-        var type = new ApiProblemType(status.name(), status, status.getReasonPhrase());
-        var problem = type.create(detail, exchange.getRequest().getURI());
-        return response.writeWith(Mono.fromCallable(() ->
-                response.bufferFactory().wrap(mapper.writeValueAsBytes(problem))));
     }
 }

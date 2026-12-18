@@ -15,6 +15,7 @@ import com.nimbusds.jose.JOSEException;
 import io.orderflow.common.security.AccessPublicKey;
 import io.orderflow.common.web.CorrelationId;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,23 +35,88 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.test.context.DynamicPropertyRegistrar;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import reactor.core.publisher.Mono;
 import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+            "management.health.redis.enabled=false",
+            "gateway.cors.origins=http://localhost:3000",
+            "gateway.rate-limit.public-per-minute=30",
+            "gateway.rate-limit.user-per-minute=120"
+        })
 class ApiGatewayApplicationTest {
     @TempDir
     private static Path keys;
 
     @Autowired
     private WebTestClient client;
+
+    @MockitoBean
+    private RedisRequestQuota quota;
+
+    @BeforeEach
+    void allowRequests() {
+        when(quota.retryAfterSeconds(anyString(), anyInt())).thenReturn(Mono.just(0L));
+    }
+
+    @Test
+    void publicQuotaUsesPeerIpAndIgnoresSpoofedForwardingHeaders() {
+        when(quota.retryAfterSeconds(startsWith("ip:"), eq(30))).thenReturn(Mono.just(17L));
+        client.post().uri("/api/v1/auth/login?probe=58")
+                .header("X-Forwarded-For", "192.0.2.1").header("Forwarded", "for=192.0.2.1")
+                .header("X-Real-IP", "192.0.2.1").header("X-User-Id", TestTokens.SUBJECT)
+                .header(CorrelationId.HEADER, "quota-test").exchange().expectStatus().isEqualTo(429)
+                .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "17")
+                .expectHeader().valueEquals(CorrelationId.HEADER, "quota-test")
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().doesNotExist("X-Received-Uri")
+                .expectBody().jsonPath("$.code").isEqualTo("TOO_MANY_REQUESTS")
+                .jsonPath("$.instance").isEqualTo("/api/v1/auth/login");
+        verify(quota).retryAfterSeconds("ip:127.0.0.1", 30);
+    }
+
+    @Test
+    void protectedQuotaUsesVerifiedSubjectInsteadOfClientHeader() {
+        String key = "user:" + TestTokens.SUBJECT;
+        when(quota.retryAfterSeconds(key, 120)).thenReturn(Mono.just(3L));
+        client.get().uri("/api/v1/users/me").headers(h -> h.setBearerAuth(TestTokens.access()))
+                .header("X-User-Id", UUID.randomUUID().toString()).exchange().expectStatus().isEqualTo(429)
+                .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "3")
+                .expectHeader().doesNotExist("X-Received-Uri");
+        verify(quota).retryAfterSeconds(key, 120);
+    }
+
+    @Test
+    void quotaFailureStopsProxyingAndDoesNotLeakDetails() {
+        when(quota.retryAfterSeconds(anyString(), anyInt())).thenReturn(Mono.error(new IllegalStateException()));
+        client.post().uri("/api/v1/auth/login").exchange().expectStatus().isEqualTo(503)
+                .expectHeader().doesNotExist("X-Received-Uri")
+                .expectBody().jsonPath("$.code").isEqualTo("SERVICE_UNAVAILABLE");
+    }
+
+    @Test
+    void managementAndRejectedRequestsDoNotSpendQuota() {
+        client.get().uri("/actuator/health").exchange().expectStatus().isOk();
+        client.get().uri("/api/v1/users/me").exchange().expectStatus().isUnauthorized();
+        verifyNoInteractions(quota);
+    }
 
     @BeforeAll
     static void writeAccessPublicKey() throws IOException {

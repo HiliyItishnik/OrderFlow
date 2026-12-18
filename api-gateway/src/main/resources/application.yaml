@@ -1,6 +1,13 @@
 spring:
   application:
     name: api-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      connect-timeout: 1s
+      timeout: 1s
   cloud:
     gateway:
       server:
@@ -21,8 +28,13 @@ spring:
 server:
   address: 127.0.0.1
   port: 8080
+  forward-headers-strategy: none
 
 gateway:
+  rate-limit:
+    namespace: ${GATEWAY_QUOTA_NAMESPACE:orderflow:gateway:quota}
+    public-per-minute: ${GATEWAY_PUBLIC_LIMIT:30}
+    user-per-minute: ${GATEWAY_USER_LIMIT:120}
   cors:
     origins: ${GATEWAY_CORS_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
 

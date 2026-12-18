@@ -1,7 +1,10 @@
-# Requires PowerShell 7, packaged applications and an isolated PostgreSQL test database.
+# Requires PowerShell 7, packaged applications and isolated PostgreSQL and Redis instances.
 $ErrorActionPreference = 'Stop'
 if ($env:AUTH_TEST_DB_URL -notmatch '^jdbc:postgresql://127\.0\.0\.1:\d+/auth_db$') {
     throw 'Set AUTH_TEST_DB_URL to the isolated local auth_db test database.'
+}
+if ($env:REDIS_TEST_PORT -notmatch '^\d+$') {
+    throw 'Set REDIS_TEST_PORT to the isolated local Redis test port.'
 }
 $run = "target/auth-flow-$([Guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $run
@@ -74,6 +77,10 @@ try {
         AUTH_JWT_ISSUER = 'https://auth.example.test'
     }
     $gateway = Start-TestService 'api-gateway' @{
+        REDIS_HOST = '127.0.0.1'
+        REDIS_PORT = $env:REDIS_TEST_PORT
+        REDIS_PASSWORD = ($env:REDIS_TEST_PASSWORD ?? '')
+        GATEWAY_QUOTA_NAMESPACE = "orderflow:test:$([Guid]::NewGuid())"
         AUTH_SERVICE_URL = $auth
         AUTH_JWT_ISSUER = 'https://auth.example.test'
         AUTH_JWT_ACCESS_PUBLIC_KEY = "file:./$run/keys/access-public.pem"
