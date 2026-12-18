@@ -11,12 +11,14 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.JOSEException;
 import io.orderflow.common.security.AccessPublicKey;
 import io.orderflow.common.web.CorrelationId;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -25,6 +27,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
@@ -44,8 +48,11 @@ import reactor.core.publisher.Mono;
 import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -54,6 +61,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "management.health.redis.enabled=false",
@@ -74,6 +82,38 @@ class ApiGatewayApplicationTest {
     @BeforeEach
     void allowRequests() {
         when(quota.retryAfterSeconds(anyString(), anyInt())).thenReturn(Mono.just(0L));
+    }
+
+    @Test
+    void logsOnlyRequestMetadataOnSuccessAndDenial(CapturedOutput output) throws IOException {
+        String path = "/api/v1/users/me";
+        String token = TestTokens.access();
+        client.get().uri(path + "?private=hidden-value")
+                .header(CorrelationId.HEADER, "access-059-success")
+                .headers(h -> h.setBearerAuth(token)).exchange().expectStatus().isOk()
+                .expectBody().returnResult();
+        client.get().uri(path).header(CorrelationId.HEADER, "access-059-denied")
+                .exchange().expectStatus().isUnauthorized().expectBody().returnResult();
+        assertAccessLog(output, "access-059-success", "current-user", 200, token);
+        assertAccessLog(output, "access-059-denied", "unmatched", 401, token);
+    }
+
+    private static void assertAccessLog(CapturedOutput output, String id, String route, int status, String token)
+            throws IOException {
+        await().until(() -> output.getOut().lines().anyMatch(line ->
+                line.contains(GatewayAccessLog.class.getName()) && line.contains(id)));
+        var records = output.getOut().lines().filter(line -> line.contains(GatewayAccessLog.class.getName()))
+                .filter(line -> line.contains(id)).toList();
+        assertEquals(1, records.size());
+        var event = new ObjectMapper().readTree(records.getFirst());
+        assertEquals(id, event.path("correlationId").asText());
+        assertEquals("GET", event.path("httpMethod").asText());
+        assertEquals("/api/v1/users/me", event.path("httpPath").asText());
+        assertEquals(status, event.path("httpStatus").asInt());
+        assertEquals(route, event.path("routeId").asText());
+        assertTrue(event.path("durationMs").asLong(-1) >= 0);
+        assertFalse(records.getFirst().contains(token));
+        assertFalse(records.getFirst().contains("hidden-value"));
     }
 
     @Test
