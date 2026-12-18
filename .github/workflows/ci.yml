@@ -56,3 +56,10 @@ jobs:
           REDIS_TEST_PORT: ${{ job.services.redis.ports[6379] }}
           AUTH_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/auth_db
         run: ./mvnw --batch-mode --no-transfer-progress clean verify
+
+      - name: Test packaged Gateway and Auth Service
+        shell: pwsh
+        env:
+          REDIS_TEST_PORT: ${{ job.services.redis.ports[6379] }}
+          AUTH_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/auth_db
+        run: ./infrastructure/tests/auth-flow.ps1

@@ -46,7 +46,11 @@ function Assert-Api([string]$method, [string]$path, [int]$status, $payload = $nu
     $params = @{
         Method = $method
         Uri = "$gateway/api/v1/$path"
-        Headers = @{ 'Correlation-ID' = 'auth-flow' }
+        Headers = @{
+            'Correlation-ID' = 'auth-flow'
+            'X-User-Id' = [Guid]::NewGuid().ToString()
+            'X-User-Roles' = 'ROLE_ADMIN'
+        }
         SkipHttpErrorCheck = $true
         TimeoutSec = 20
     }
@@ -61,6 +65,14 @@ function Assert-Api([string]$method, [string]$path, [int]$status, $payload = $nu
     }
     if (($response.Headers['Correlation-ID'] -join ',') -ne 'auth-flow') {
         throw "Unexpected Correlation-ID on $path"
+    }
+    if ($status -eq 429) {
+        $seconds = [int]($response.Headers['Retry-After'] -join '')
+        $json = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
+        $problem = $json | ConvertFrom-Json
+        if ($seconds -lt 1 -or $seconds -gt 60 -or $problem.code -ne 'TOO_MANY_REQUESTS') {
+            throw "Invalid quota response. Retry-After=$seconds, code=$($problem.code)"
+        }
     }
     Write-Host "$method $path -> $status"
     if ($status -eq 200 -or $status -eq 201) { return ($response.Content | ConvertFrom-Json) }
@@ -81,29 +93,49 @@ try {
         REDIS_PORT = $env:REDIS_TEST_PORT
         REDIS_PASSWORD = ($env:REDIS_TEST_PASSWORD ?? '')
         GATEWAY_QUOTA_NAMESPACE = "orderflow:test:$([Guid]::NewGuid())"
+        GATEWAY_USER_LIMIT = '2'
+        GATEWAY_PUBLIC_LIMIT = '30'
+        GATEWAY_CORS_ORIGINS = 'http://localhost:3000'
         AUTH_SERVICE_URL = $auth
         AUTH_JWT_ISSUER = 'https://auth.example.test'
         AUTH_JWT_ACCESS_PUBLIC_KEY = "file:./$run/keys/access-public.pem"
+    }
+    $preflight = Invoke-WebRequest "$gateway/api/v1/users/me" -Method Options -TimeoutSec 10 -Headers @{
+        'Origin' = 'http://localhost:3000'
+        'Access-Control-Request-Method' = 'GET'
+        'Access-Control-Request-Headers' = 'Authorization'
+    }
+    if (($preflight.Headers['Access-Control-Allow-Origin'] -join ',') -ne 'http://localhost:3000') {
+        throw 'Preflight did not allow the configured origin'
     }
     $credentials = @{email = "$([Guid]::NewGuid())@example.test"; password = [Guid]::NewGuid().ToString()}
     $user = Assert-Api POST auth/register 201 $credentials
     Assert-Api POST auth/register 409 $credentials
     Assert-Api GET users/me 401
     $login = Assert-Api POST auth/login 200 $credentials
+    Assert-Api POST products 403 @{} $login.accessToken
+    Assert-Api GET users/me 401 $null 'invalid'
     $me = Assert-Api GET users/me 200 $null $login.accessToken
     if ($me.id -ne $user.id -or $me.email -ne $credentials.email -or ($me.roles -join ',') -ne 'ROLE_USER') {
         throw 'Incorrect authenticated profile'
     }
     Assert-Api GET users/me 401 $null $login.refreshToken
-    $pair = Assert-Api POST auth/refresh 200 @{refreshToken = $login.refreshToken}
+    $pair = Assert-Api POST auth/refresh 200 @{refreshToken = $login.refreshToken} 'expired'
     if ($login.accessToken -eq $pair.accessToken -or $login.refreshToken -eq $pair.refreshToken) {
         throw 'Token rotation failed'
     }
     $null = Assert-Api GET users/me 200 $null $pair.accessToken
+    Assert-Api GET users/me 429 $null $pair.accessToken
     $logout = @{refreshToken = $pair.refreshToken}
     Assert-Api POST auth/logout 204 $logout
     Assert-Api POST auth/logout 204 $logout
     Assert-Api POST auth/refresh 401 $logout
+    $other = @{email = "$([Guid]::NewGuid())@example.test"; password = [Guid]::NewGuid().ToString()}
+    $otherUser = Assert-Api POST auth/register 201 $other
+    $otherPair = Assert-Api POST auth/login 200 $other
+    $otherMe = Assert-Api GET users/me 200 $null $otherPair.accessToken
+    if ($otherMe.id -ne $otherUser.id -or $otherMe.id -eq $me.id) { throw 'Profile isolation failed' }
+    Assert-Api POST auth/logout 204 @{refreshToken = $otherPair.refreshToken}
 } finally {
     foreach ($process in $processes) {
         if (!$process.HasExited) {
